@@ -1,0 +1,29 @@
+{
+  "name": "chrome-screenshot-extension",
+  "version": "1.8.0",
+  "private": true,
+  "scripts": {
+    "test": "jest",
+    "check": "node tools/check.cjs",
+    "check:popup": "node tools/verify-popup.cjs",
+    "preview": "node tools/preview.cjs",
+    "vendor": "node tools/sync-vendor.cjs"
+  },
+  "jest": {
+    "testEnvironment": "jsdom"
+  },
+  "devDependencies": {
+    "fast-check": "^3.15.0",
+    "jest": "^30.5.2",
+    "jest-environment-jsdom": "^30.5.2",
+    "playwright": "1.62.1"
+  },
+  "dependencies": {
+    "jspdf": "^4.2.1"
+  },
+  "overrides": {
+    "@istanbuljs/load-nyc-config": {
+      "js-yaml": "5.5.0"
+    }
+  }
+}

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="preload" href="../fonts/manrope.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="popup.css?v=1.8.0">
+  <title>Ekran Görüntüsü Aracı</title>
+</head>
+<body>
+  <main class="panel" data-state="ready">
+    <header class="app-header">
+      <div class="brand-mark"><img src="../icons/logo.png" alt="NFR Development" width="64" height="64"></div>
+      <div><h1>Ekran görüntüsü</h1><p>Görüntü ve belge olarak kaydet</p></div>
+    </header>
+
+    <section class="capture-section" aria-label="Yakalama seçenekleri">
+      <button id="btnFullPage" class="capture-button primary" aria-describedby="fullPageHint">
+        <svg class="capture-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 7h8M8 11h8M8 15h5M8 19h3"/></svg>
+        <span class="command-copy"><strong data-i18n="btnFullPage">Tam sayfa yakala</strong><span id="fullPageHint">Kaydır, yakala ve birleştir</span></span>
+        <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+      </button>
+
+      <button id="btnAreaSelect" class="capture-button secondary">
+        <svg class="capture-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M3 12h.01M12 3h.01M21 12h.01M12 21h.01"/></svg>
+        <strong data-i18n="btnAreaSelect">Bir alan seç</strong>
+        <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+
+      <fieldset class="selection-modes" id="selectionOptions">
+        <legend class="sr-only">Alan seçim biçimi</legend>
+        <label class="mode-option"><input type="radio" name="selectionMode" value="rectangle" checked><span data-i18n="modeRectangle">Dikdörtgen</span></label>
+        <label class="mode-option"><input type="radio" name="selectionMode" value="freeform"><span data-i18n="modeFreeform">Serbest çizim</span></label>
+      </fieldset>
+    </section>
+
+    <section class="export-section" aria-labelledby="exportTitle">
+      <div class="section-heading"><h2 id="exportTitle">Kayıt ayarları</h2><span id="exportSummary">PNG</span></div>
+      <div class="format-row">
+        <span id="formatLabel">Dosya biçimi</span>
+        <fieldset class="format-options" aria-labelledby="formatLabel" aria-describedby="formatHint">
+          <legend class="sr-only">Dosya biçimi</legend>
+          <label class="format-option"><input type="checkbox" id="formatPng" value="png" checked><span>PNG</span></label>
+          <label class="format-option"><input type="checkbox" id="formatPdf" value="pdf"><span>PDF</span></label>
+        </fieldset>
+      </div>
+      <p id="formatHint" class="sr-only">İki dosya biçimi birlikte seçilebilir.</p>
+      <fieldset class="download-options">
+        <legend class="sr-only">İndirme seçenekleri</legend>
+        <label class="download-option"><span class="setting-copy"><strong>Birleştirilmiş görüntü</strong><small>Sayfanın tamamı, tek dosya.</small></span><input type="checkbox" id="downloadMerged" checked><span class="switch" aria-hidden="true"></span></label>
+        <label class="download-option"><span class="setting-copy"><strong>Ayrı bölümler (ZIP)</strong><small>Her bölümü ayrı ayrı sakla.</small></span><input type="checkbox" id="downloadIndividual"><span class="switch" aria-hidden="true"></span></label>
+      </fieldset>
+    </section>
+
+    <section id="captureControl" class="capture-control" aria-label="Yakalama ilerlemesi" hidden>
+      <div class="capture-info"><span id="captureInfoText">Yakalama başlatılıyor…</span><span id="progressValue">%0</span></div>
+      <div id="progressBar" class="progress-bar" role="progressbar" aria-label="Sayfa yakalama" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progressFill" class="progress-fill"></div></div>
+      <button id="btnStop" class="stop-button"><svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>Durdur ve kaydet</button>
+    </section>
+    <div id="warningMessage" class="warning-message" role="alert" hidden><span id="warningText"></span></div>
+    <footer class="footer">
+      <div class="status" role="status" aria-live="polite" aria-atomic="true"><span class="status-dot" aria-hidden="true"></span><span id="statusText" data-i18n="statusReady">Yakalamaya hazır</span></div>
+      <span class="shortcut" title="Panel açıkken tam sayfa yakala"><kbd>Ctrl</kbd><kbd>S</kbd></span>
+    </footer>
+  </main>
+  <script src="popup.js?v=1.8.0"></script>
+</body>
+</html>

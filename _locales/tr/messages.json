@@ -1,0 +1,59 @@
+{
+  "extName": {
+    "message": "Ekran Görüntüsü Aracı"
+  },
+  "extDescription": {
+    "message": "Tam sayfa ve seçili alan ekran görüntüsü alma aracı"
+  },
+  "btnFullPage": {
+    "message": "Tam sayfa yakala"
+  },
+  "btnAreaSelect": {
+    "message": "Bir alan seç"
+  },
+  "modeRectangle": {
+    "message": "Dikdörtgen"
+  },
+  "modeFreeform": {
+    "message": "Serbest çizim"
+  },
+  "formatPng": {
+    "message": "PNG"
+  },
+  "formatPdf": {
+    "message": "PDF"
+  },
+  "downloadMerged": {
+    "message": "Birleştirilmiş tam sayfa"
+  },
+  "downloadIndividual": {
+    "message": "Tek tek (ZIP içinde)"
+  },
+  "statusReady": {
+    "message": "Yakalamaya hazır"
+  },
+  "statusCapturing": {
+    "message": "Yakalanıyor..."
+  },
+  "statusProcessing": {
+    "message": "İşleniyor..."
+  },
+  "statusComplete": {
+    "message": "Dosyalar indirmeye gönderildi"
+  },
+  "errorCapture": {
+    "message": "Yakalama sırasında hata oluştu"
+  },
+  "errorDownload": {
+    "message": "İndirme sırasında hata oluştu"
+  },
+  "errorPdfLib": {
+    "message": "PDF kütüphanesi yüklenemedi"
+  },
+  "errorRestrictedUrl": {
+    "message": "Bu sayfada ekran görüntüsü alınamaz (kısıtlı URL)"
+  },
+  "shortcutHint": {
+    "message": "Kısayol: Alt+Shift+P"
+  }
+}

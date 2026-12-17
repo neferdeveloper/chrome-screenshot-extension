@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Header yakalama kontrolü</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f1f1ee; color: #151a22; font: 16px/1.5 sans-serif; }
+    .site-header { position: sticky; top: 0; z-index: 20; height: 116px; background: #fff; border-bottom: 1px solid #b4b8c0; padding: 24px 32px; }
+    h1 { margin: 0; font-size: 24px; } p { margin: 4px 0; }
+    main { padding: 40px 32px; } section { height: 700px; padding: 24px; border-top: 1px solid #9ca7b5; }
+    .section-heading { position: sticky; top: 0; padding: 12px; background: #cadcf5; }
+    .fixed-control { position: fixed; right: 16px; bottom: 16px; background: #152139; color: white; padding: 12px; z-index: 30; font-size: 12px; }
+    .controls { padding: 16px 32px; border-bottom: 1px solid #9ca7b5; background: #dde5f1; }
+    button { padding: 8px 12px; margin-right: 5px; cursor: pointer; }
+    output { display: block; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <header class="site-header"><h1>Sticky header · 116 px</h1><p>Bu başlık çıktıda bir kez ve eksiksiz görünmeli.</p></header>
+  <div class="controls"><button id="start">Yakalamayı başlat</button><button id="next">Sonraki bölüm</button><button id="restore">Sayfayı geri yükle</button><output id="captureState">Kontrol sayfası · Gerçek content script, simüle mesajlaşma.</output></div>
+  <main><section><h2>İlk bölüm</h2><p>Gemudira header'ıyla aynı sticky konum ve yükseklik.</p></section><section><h2 class="section-heading">Aşağıdaki yapışkan bölüm başlığı</h2><p>Sayfa akışında yerinde kalmalı; gizlenmemeli.</p></section></main>
+  <aside class="fixed-control">Sabit öğe · yalnızca ilk karede</aside>
+  <script src="header-capture.js"></script>
+  <script src="../../content/content.js"></script>
+</body>
+</html>
