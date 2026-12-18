@@ -9,4 +9,4 @@ dist/
 Thumbs.db
 playwright-report/
 test-results/
-.impeccable/
+test-artifacts/

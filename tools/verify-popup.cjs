@@ -24,7 +24,7 @@ async function attachTarget(connection, targetId) {
 
 async function run() {
   const root = path.resolve(__dirname, '..');
-  const output = path.resolve(root, '../.impeccable/review');
+  const output = path.resolve(root, '../test-artifacts/popup');
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'nfr-popup-check-'));
   const baseline = process.argv.includes('--baseline');
   let extensionRoot = root;
