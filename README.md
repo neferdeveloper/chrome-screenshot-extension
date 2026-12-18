@@ -44,8 +44,16 @@ npm run preview
   (önce `npx playwright install chromium` gerekir).
 - `npm run vendor` → jsPDF bağımlılığı güncellendiğinde `lib/` kopyasını yeniler.
 
-Dağıtıma giren dosyalar: `manifest.json`, `_locales/`, `background/`, `content/`, `offscreen/`,
-`popup/`, `icons/`, `fonts/` ve `lib/`. Testler, `tools/` ve `node_modules/` dağıtıma dahil değildir.
+### Sürüm ZIP'ini oluşturma
+
+`python tools/package-extension.py` komutu (Windows'ta alternatif: `py -3 tools/package-extension.py`)
+Python 3 ile `dist/ekran-goruntusu-araci-<sürüm>.zip` dosyasını oluşturur. Bu adım ek bağımlılık
+gerektirmez. GitHub'ın otomatik kaynak arşivi yerine bu ZIP'i sürüm dosyası olarak kullanın.
+
+Paket yalnızca çalışma dosyalarını ve `LICENSE`, `THIRD_PARTY_NOTICES.md`, `PERMISSIONS.md`,
+`licenses/` ve `fonts/OFL.txt` bildirimlerini içerir. Testler, `tools/` ve `node_modules/`
+paketlenmez. Çalışma dosyaları veya gömülü kütüphaneler değiştiğinde paket listesini ve lisans
+dosyalarını da güncelleyin.
 
 ## İzinler
 
