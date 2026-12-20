@@ -13,7 +13,7 @@ if (manifest.version !== packageJson.version) throw new Error('Package and manif
 const runtimeFiles = ['background/service_worker.js', 'content/content.js', 'popup/popup.js', 'offscreen/offscreen.js'];
 for (const file of runtimeFiles) execFileSync(process.execPath, ['--check', path.join(root, file)]);
 const htmlFiles = [manifest.action.default_popup, 'offscreen/offscreen.html'];
-const referenced = [manifest.background.service_worker, ...Object.values(manifest.icons), 'content/content.js', 'fonts/manrope.ttf'];
+const referenced = ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'fonts/OFL.txt', 'lib/JSZip-LICENSE.txt', 'lib/pako-LICENSE.txt', manifest.background.service_worker, ...Object.values(manifest.icons), 'content/content.js', 'fonts/manrope.ttf'];
 for (const file of htmlFiles) {
   const html = fs.readFileSync(path.join(root, file), 'utf8');
   for (const [, asset] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {

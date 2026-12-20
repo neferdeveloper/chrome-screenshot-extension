@@ -56,3 +56,7 @@ Her iznin gerekçesi [PERMISSIONS.md](PERMISSIONS.md) dosyasında açıklanmış
 
 MIT — ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
 Üçüncü taraf bileşenler: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Dağıtım paketi
+
+Windows üzerinde `npm ci` ardından `./tools/package.ps1` çalıştırın. Betik, uzantıyı doğrular ve lisans metinleriyle birlikte `dist` altında ZIP oluşturur. Test dosyalarını pakete eklemez.
