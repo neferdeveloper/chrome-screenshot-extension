@@ -1,5 +1,7 @@
 # Ekran Görüntüsü Aracı (Chrome Uzantısı)
 
+![Ekran Görüntüsü Aracı: uzantı paneli](docs/kapak.webp)
+
 Tam sayfa, dikdörtgen alan veya serbest çizimle ekran görüntüsü yakalayan Türkçe Chrome uzantısı.
 PNG ve PDF birlikte seçilebilir; tam sayfa parçaları ZIP olarak saklanabilir.
 Tüm işlemler tarayıcıda yerel olarak yapılır; hiçbir veri hiçbir sunucuya gönderilmez.
