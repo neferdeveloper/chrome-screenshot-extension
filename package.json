@@ -1,11 +1,12 @@
 {
   "name": "chrome-screenshot-extension",
-  "version": "1.8.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "test": "jest",
     "check": "node tools/check.cjs",
     "check:popup": "node tools/verify-popup.cjs",
+    "check:capture": "node tools/verify-capture.cjs",
     "preview": "node tools/preview.cjs",
     "vendor": "node tools/sync-vendor.cjs"
   },

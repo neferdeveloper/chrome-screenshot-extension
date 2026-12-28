@@ -79,9 +79,9 @@ function processExport(request) {
       request.pages.reduce((sum, page) => sum + page.width * page.height, 0) <= MAX_PIXELS)
     return createMultiPagePdf(request.pages);
   if (request.action === 'createZip' && Array.isArray(request.files) &&
-      request.files.length > 0 && request.files.length <= 100 &&
-      request.files.every(file => file && typeof file.name === 'string' && /^[a-zA-Z0-9_-]{1,140}\.(png|pdf)$/.test(file.name) &&
-        validData(file.data, file.name.endsWith('.png') ? 'image/png' : 'application/pdf')) &&
+      request.files.length > 0 && request.files.length <= 150 &&
+      request.files.every(file => file && typeof file.name === 'string' && /^[a-zA-Z0-9_.-]{1,140}\.(png|jpg|pdf)$/.test(file.name) && !file.name.startsWith(".") && !file.name.includes("..") &&
+        validData(file.data, file.name.endsWith('.png') ? 'image/png' : file.name.endsWith('.jpg') ? 'image/jpeg' : 'application/pdf')) &&
       new Set(request.files.map(file => file.name)).size === request.files.length)
     return createZip(request.files);
   throw new Error('Ge\u00e7ersiz veya fazla b\u00fcy\u00fck dosya iste\u011fi');

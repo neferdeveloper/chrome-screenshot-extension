@@ -24,23 +24,16 @@ async function attachTarget(connection, targetId) {
 
 async function run() {
   const root = path.resolve(__dirname, '..');
-  const output = path.resolve(root, '../test-artifacts/popup');
-  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'nfr-popup-check-'));
-  const baseline = process.argv.includes('--baseline');
-  let extensionRoot = root;
-  if (baseline) {
-    extensionRoot = path.join(profile, 'baseline-extension');
-    await fs.cp(root, extensionRoot, { recursive: true, filter: source => !source.includes('node_modules') && !source.includes(`${path.sep}tools`) });
-    const cssPath = path.join(extensionRoot, 'popup/popup.css');
-    const css = await fs.readFile(cssPath, 'utf8');
-    await fs.writeFile(cssPath, css.replace(/html, body \{[^}]+\}/, 'body { width:400px; max-width:100vw; margin:0; background:var(--background); color:var(--text); }'));
-  }
+  const output = path.resolve(root, 'dist/test-artifacts');
+  await fs.mkdir(path.join(root, 'dist'), { recursive: true });
+  const profile = await fs.mkdtemp(path.join(root, 'dist', 'nfr-popup-check-'));
   const browser = await chromium.launchPersistentContext(profile, {
     channel: 'chromium',
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
     headless: true,
     viewport: null,
-    args: [`--disable-extensions-except=${extensionRoot}`, `--load-extension=${extensionRoot}`]
+    // Varsayılan sanal ekran 800 × 600'dür ve paneli Chrome'un gerçek 600 piksel sınırından önce keser.
+    args: ['--screen-info={1600x1000}', '--window-size=1280,900', `--disable-extensions-except=${root}`, `--load-extension=${root}`]
   });
   try {
     const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
@@ -59,30 +52,32 @@ async function run() {
       contentHeight: document.documentElement.scrollHeight,
       clientWidth: document.documentElement.clientWidth,
       overflow: document.documentElement.scrollWidth > innerWidth,
-      clippedControls: [...document.querySelectorAll('button, .mode-option, .format-option, .download-option, .footer')].filter(element => {
+      clippedControls: [...document.querySelectorAll('button, .choices label, .toggle, .footer')].filter(element => {
         if (!element.getClientRects().length) return false;
         const rect = element.getBoundingClientRect();
         return rect.left < 0 || rect.right > innerWidth || rect.bottom > innerHeight;
       }).map(element => element.id || element.className),
-      headingLines: document.querySelector('h1').getBoundingClientRect().height / parseFloat(getComputedStyle(document.querySelector('h1')).lineHeight),
+      // Uzun komut adı veya kısayol ikinci satıra düşerse satır yüksekliği aşılır.
+      wrappedCommands: [...document.querySelectorAll('.command span')].filter(element => element.getClientRects()[0]?.height > 40).length,
+      font: document.fonts.check("700 25px 'National Park'") && getComputedStyle(document.querySelector('.command')).fontFamily,
       state: document.querySelector('.panel').dataset.state
     });
     const waitForPaint = `new Promise(resolve => { if (document.readyState === 'complete') resolve(); else addEventListener('load', resolve, { once: true }); }).then(() => document.fonts.ready).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve((${readMetrics.toString()})())))))`;
     const response = await send('Runtime.evaluate', { expression: waitForPaint, awaitPromise: true, returnByValue: true });
     if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails));
     const metrics = response.result.value;
-    const name = baseline ? 'popup-real-baseline' : 'popup-real';
+    const name = 'popup-real';
     await fs.mkdir(output, { recursive: true });
     const screenshot = await send('Page.captureScreenshot', { format: 'png' });
     await fs.writeFile(path.join(output, `${name}.png`), Buffer.from(screenshot.data, 'base64'));
     await fs.writeFile(path.join(output, `${name}.json`), JSON.stringify(metrics, null, 2));
     console.log(JSON.stringify(metrics, null, 2));
-    if (!baseline && (metrics.width < 384 || metrics.width > 416 || metrics.bodyWidth !== 384 || metrics.htmlWidth !== 384 || metrics.overflow || metrics.headingLines > 1.1 || metrics.contentHeight > metrics.height || metrics.clippedControls.length)) {
+    if ((metrics.width !== 568 || metrics.bodyWidth !== 568 || metrics.htmlWidth !== 568 || metrics.overflow || metrics.wrappedCommands || !String(metrics.font).includes('National Park') || metrics.contentHeight > metrics.height || metrics.clippedControls.length)) {
       throw new Error('Real extension popup geometry failed');
     }
   } finally {
     await browser.close();
-    const tempRoot = path.resolve(os.tmpdir()) + path.sep;
+    const tempRoot = path.resolve(root, 'dist') + path.sep;
     if (path.resolve(profile).startsWith(tempRoot) && path.basename(profile).startsWith('nfr-popup-check-')) {
       await fs.rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }

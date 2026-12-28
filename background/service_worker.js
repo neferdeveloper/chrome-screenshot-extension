@@ -3,6 +3,8 @@
 
 'use strict';
 
+importScripts('../utils/capture-store.js');
+
 // Configuration constants
 const CONFIG = {
   MAX_CAPTURES: 50,
@@ -13,49 +15,68 @@ const CONFIG = {
   MAX_FRAME_CHARS: 24 * 1024 * 1024,
   MAX_TOTAL_CHARS: 96 * 1024 * 1024,
   MAX_PATH_POINTS: 8192,
-  WARN_THRESHOLD: 30,
   CAPTURE_TIMEOUT: 120000,    // 2 minutes
-  MIN_CAPTURE_INTERVAL: 1050,
-  RETRY_DELAY: 1500,
+  MIN_CAPTURE_INTERVAL: 550,  // Chrome saniyede en fazla 2 yakalamaya izin verir
+  RETRY_DELAY: 1100,
   MAX_RETRIES: 3,
+  JPEG_QUALITY: 0.92,
+  PREVIEW_WIDTH: 400,
+  // Chrome'un tuval sınırları: kenar başına 65535 piksel, toplam 16384² piksel
+  MAX_CANVAS_EDGE: 32767,
+  MAX_CANVAS_AREA: 48_000_000,
   MESSAGES: {
-    RESTRICTED_URL: 'Bu sayfada çalışmaz',
-    TIMEOUT_ERROR: 'Zaman aşımı - Şimdiye kadar yakalananlar kaydediliyor',
-    MAX_CAPTURES_REACHED: 'Maksimum yakalama limitine ulaşıldı',
-    CAPTURE_STOPPED: 'Yakalama durduruldu',
     LIMIT: 'G\u00f6r\u00fcnt\u00fc boyutu veya bellek s\u0131n\u0131r\u0131 a\u015f\u0131ld\u0131.',
-    TAB_CHANGED: 'Yakalama iptal edildi: sekme veya pencere de\u011fi\u015fti.',
     INVALID: 'Ge\u00e7ersiz yakalama iste\u011fi.',
-    PARTIAL_SAVE: 'Kısmi sonuç kaydediliyor...'
+    BUSY: 'Önce devam eden yakalamayı tamamla.',
+    RESTRICTED_URL: 'Bu sayfada çalışmaz',
+    NO_ACCESS: 'Bu sayfaya erişilemiyor. Sayfayı yenileyip tekrar dene.',
+    TIMEOUT_ERROR: 'Zaman aşımı: sayfa yanıt vermedi',
+    TIMEOUT_PARTIAL: 'Zaman aşımı: yalnızca yakalanan bölümler kaydedildi',
+    TAB_CHANGED: 'Yakalama sırasında başka sekmeye geçildi',
+    CAPTURE_STOPPED: 'Yakalama durduruldu',
+    PARTIAL_SAVE: 'Kısmi sonuç kaydediliyor...',
+    OPENED_EDITOR: 'Görüntü düzenleyicide açıldı',
+    PANEL_SAVED: 'Sayfanın içinde kayan bölüm indirmeye gönderildi'
   }
 };
 
+const FORMATS = ['png', 'jpeg', 'pdf'];
+
 // ========== YAKALAMA DURUMU ==========
-let captureState = newState();
+function createState() {
+  return {
+    isCapturing: false,
+    settling: false,
+    kind: null,
+    captures: [],
+    totalHeight: 0,
+    viewportHeight: 0,
+    viewportWidth: 0,
+    formats: ['png'],
+    downloadMerged: true,
+    downloadIndividual: false,
+    openEditor: false,
+    transparent: false,
+    isPanel: false,
+    warning: '',
+    host: '',
+    tabId: null,
+    windowId: null,
+    documentId: null,
+    jobId: null,
+    invalidated: false,
+    framePending: false,
+    totalPixels: 0,
+    totalChars: 0,
+    dpr: 1
+  };
+}
 
-function newState() { return {
-  isCapturing: false,
-  settling: false,
-  kind: null,
-  captures: [],
-  totalHeight: 0,
-  viewportHeight: 0,
-  viewportWidth: 0,
-  formats: ['png'],
-  downloadMerged: true,
-  downloadIndividual: false,
-  tabId: null,
-  windowId: null,
-  jobId: null,
-  documentId: null,
-  invalidated: false,
-  framePending: false,
-  totalPixels: 0,
-  totalChars: 0,
-  dpr: 1
-}; }
+let captureState = createState();
 
-function resetState() { captureState = newState(); }
+function resetState() {
+  captureState = createState();
+}
 
 function finite(n, min, max) {
   return typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
@@ -80,12 +101,13 @@ function isCaptureSender(sender, msg, state) {
 
 function validStart(msg) {
   return (msg.formats === undefined || (Array.isArray(msg.formats) && msg.formats.length >= 1 &&
-    msg.formats.length <= 2 && new Set(msg.formats).size === msg.formats.length &&
-    msg.formats.every(f => f === 'png' || f === 'pdf'))) &&
+    msg.formats.length <= 3 && new Set(msg.formats).size === msg.formats.length &&
+    msg.formats.every(f => FORMATS.includes(f)))) &&
     (msg.downloadMerged === undefined || typeof msg.downloadMerged === 'boolean') &&
     (msg.downloadIndividual === undefined || typeof msg.downloadIndividual === 'boolean') &&
     (msg.action !== 'captureArea' || msg.mode === undefined || ['rectangle', 'freeform'].includes(msg.mode)) &&
-    (msg.downloadMerged !== false || msg.downloadIndividual === true);
+    (msg.openEditor === undefined || typeof msg.openEditor === 'boolean') &&
+    (msg.downloadMerged !== false || msg.downloadIndividual === true || msg.openEditor === true);
 }
 
 function validViewport(msg, state) {
@@ -94,20 +116,25 @@ function validViewport(msg, state) {
     finite(msg.totalHeight, 1, 1_000_000_000) &&
     finite(msg.viewportWidth, 1, CONFIG.MAX_DIMENSION) && finite(msg.viewportHeight, 1, CONFIG.MAX_DIMENSION) &&
     finite(msg.scrollY, 0, msg.totalHeight) &&
-    (msg.captureIndex === 0 || msg.scrollY >= state.captures.at(-1).scrollY) &&
+    (msg.captureIndex === 0 ? msg.scrollY <= msg.viewportHeight :
+      msg.scrollY >= state.captures.at(-1).scrollY && msg.scrollY <= state.captures.at(-1).scrollY + msg.viewportHeight + 2) &&
+    (msg.clip == null || validBounds(msg.clip, msg.devicePixelRatio)) &&
     (msg.captureIndex === 0 || (msg.devicePixelRatio === state.dpr &&
-      msg.viewportHeight === state.viewportHeight && msg.viewportWidth === state.viewportWidth &&
-      msg.totalHeight === state.totalHeight)) &&
+      msg.viewportHeight === state.viewportHeight && msg.viewportWidth === state.viewportWidth)) &&
     finite(msg.devicePixelRatio, 0.25, 8) && typeof msg.isLast === 'boolean' && finite(msg.progress, 0, 100);
+}
+
+function validBounds(b, dpr) {
+  return b && finite(dpr, 0.25, 8) && finite(b.x, 0, CONFIG.MAX_DIMENSION) &&
+    finite(b.y, 0, CONFIG.MAX_DIMENSION) && finite(b.width, 1, CONFIG.MAX_DIMENSION) &&
+    finite(b.height, 1, CONFIG.MAX_DIMENSION) &&
+    pixelBudget(Math.round(b.width * dpr), Math.round(b.height * dpr), CONFIG.MAX_FRAME_PIXELS);
 }
 
 function validArea(msg) {
   const b = msg.bounds;
   const dpr = msg.devicePixelRatio ?? 1;
-  return b && finite(dpr, 0.25, 8) && finite(b.x, 0, CONFIG.MAX_DIMENSION) &&
-    finite(b.y, 0, CONFIG.MAX_DIMENSION) && finite(b.width, 1, CONFIG.MAX_DIMENSION) &&
-    finite(b.height, 1, CONFIG.MAX_DIMENSION) &&
-    pixelBudget(Math.round(b.width * dpr), Math.round(b.height * dpr), CONFIG.MAX_FRAME_PIXELS) &&
+  return validBounds(b, dpr) &&
     (msg.path == null || (Array.isArray(msg.path) && msg.path.length >= 3 &&
       msg.path.length <= CONFIG.MAX_PATH_POINTS && msg.path.every(point =>
         point && finite(point.x, b.x, b.x + b.width) && finite(point.y, b.y, b.y + b.height))));
@@ -162,6 +189,7 @@ let lastCaptureTime = 0;
 let captureTimeoutId = null;
 let captureSnapshot = null;
 
+// captureVisibleTab pencerede o an görünen sekmeyi çeker; hedef sekme değilse kare kullanılamaz.
 async function safeCapture(state) {
   // Chrome captureVisibleTab: max 2 çağrı/saniye
   const now = Date.now();
@@ -188,15 +216,21 @@ async function safeCapture(state) {
 }
 
 // ========== MESAJ DİNLEYİCİ ==========
+const CAPTURE_ACTIONS = { captureFullPage: 'full', captureVisible: 'visible', captureArea: 'area' };
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.action !== 'string') return;
-  if (['getCaptureState', 'captureFullPage', 'captureArea', 'stopCapture'].includes(msg.action)) {
+  if (['getCaptureState', 'stopCapture'].includes(msg.action) || Object.hasOwn(CAPTURE_ACTIONS, msg.action)) {
     if (!isPopup(sender)) return;
-    if (msg.action === 'getCaptureState') { sendResponse(captureSnapshot); return; }
+    if (msg.action === 'getCaptureState') {
+      const isActive = captureState.isCapturing || captureState.settling;
+      sendResponse(captureSnapshot && { ...captureSnapshot, ...(isActive ? { frames: captureState.captures.map(toPreviewFrame) } : {}) });
+      if (!isActive) clearBadge();
+      return;
+    }
     if (msg.action === 'stopCapture') { handleStopCapture().then(sendResponse); return true; }
     if (!validStart(msg)) { sendResponse({ success: false, error: CONFIG.MESSAGES.INVALID }); return; }
-    const start = msg.action === 'captureFullPage' ? startFullPage : startArea;
-    start(msg).then(sendResponse);
+    startCapture(CAPTURE_ACTIONS[msg.action], msg).then(sendResponse);
     return true;
   }
   const state = captureState;
@@ -213,55 +247,84 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     resetState();
     notify('selectionCancelled', {});
   } else if (msg.action === 'maxCapturesReached' && state.kind === 'full' &&
-      msg.captureIndex === CONFIG.MAX_CAPTURES) {
-    void handleMaxCapturesReached(msg);
+      msg.captureIndex === CONFIG.MAX_CAPTURES - 1) {
+    state.warning = CONFIG.MESSAGES.LIMIT;
   } else if (msg.action === 'captureWarning' && state.kind === 'full' &&
-      msg.captureIndex === CONFIG.WARN_THRESHOLD && Number.isInteger(msg.estimatedTotal) &&
-      finite(msg.estimatedTotal, 1, 1_000_000_000)) {
+      msg.captureIndex === 1 && Number.isInteger(msg.estimatedTotal) && finite(msg.estimatedTotal, 1, 1_000_000_000)) {
     handleCaptureWarning(msg);
   }
 });
 
+// ========== KLAVYE KISAYOLLARI ==========
+const COMMANDS = { 'capture-full': 'full', 'capture-visible': 'visible', 'capture-area': 'area' };
+
+chrome.commands.onCommand.addListener(async command => {
+  if (!Object.hasOwn(COMMANDS, command)) return;
+  const saved = await chrome.storage.local.get(['formatPng', 'formatJpeg', 'formatPdf', 'downloadMerged', 'downloadIndividual', 'openEditor', 'selectionMode']);
+  const formats = [saved.formatPng !== false && 'png', saved.formatJpeg && 'jpeg', saved.formatPdf && 'pdf'].filter(Boolean);
+  await startCapture(COMMANDS[command], { ...saved, formats, mode: saved.selectionMode });
+});
+
+chrome.runtime.onStartup.addListener(() => { captureStore.purge().catch(() => {}); });
+
 // ========== KISITLI URL ==========
 function isRestricted(url) {
   if (!url) return true;
-  return /^(chrome|chrome-extension|edge|about|devtools):/.test(url) ||
+  return /^(chrome|chrome-extension|chrome-search|edge|about|devtools|view-source):/.test(url) ||
     url.includes('chrome.google.com/webstore') ||
     url.includes('chromewebstore.google.com');
 }
 
-// ========== TAM SAYFA ==========
-async function startFullPage(msg) {
-  if (captureState.isCapturing || captureState.settling) return { success: false, error: 'Önce devam eden yakalamayı tamamla.' };
+function getHost(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '').replace(/[^a-z0-9.-]/gi, '-').slice(0, 60);
+  } catch (_) {
+    return '';
+  }
+}
+
+// Chrome'un İngilizce erişim hatalarını kullanıcıya anlaşılır biçimde iletir.
+function describeError(error) {
+  const message = error?.message || String(error);
+  return /cannot access|cannot be scripted|missing host permission|activeTab|error page/i.test(message)
+    ? CONFIG.MESSAGES.NO_ACCESS : message;
+}
+
+// ========== YAKALAMAYI BAŞLAT ==========
+async function startCapture(kind, msg) {
+  if (captureState.isCapturing || captureState.settling) return { success: false, error: CONFIG.MESSAGES.BUSY };
   resetState();
   const state = captureState;
   const isCurrent = () => captureState === state && state.isCapturing;
+  const stopped = { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
   state.isCapturing = true;
-  state.kind = 'full';
+  state.kind = kind;
   try {
-    captureState.formats = msg.formats || ['png'];
-    captureState.downloadMerged = typeof msg.downloadMerged === 'boolean' ? msg.downloadMerged : true;
-    captureState.downloadIndividual = msg.downloadIndividual || false;
+    const formats = FORMATS.filter(format => msg.formats?.includes(format));
+    if (formats.length) state.formats = formats;
+    state.openEditor = msg.openEditor === true;
+    // Bölümlere ayırma yalnızca tam sayfada anlamlıdır.
+    if (kind === 'full') {
+      state.downloadIndividual = msg.downloadIndividual === true;
+      state.downloadMerged = msg.downloadMerged !== false || !state.downloadIndividual;
+    }
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
+    if (!isCurrent()) return stopped;
     if (!tab) throw new Error('Sekme bulunamadı');
     if (!Number.isInteger(tab.id) || !Number.isInteger(tab.windowId)) throw new Error(CONFIG.MESSAGES.INVALID);
     state.tabId = tab.id;
     state.windowId = tab.windowId;
     state.jobId = crypto.randomUUID();
     await assertCaptureTarget(state);
+    if (isRestricted(tab.url)) throw new Error(CONFIG.MESSAGES.RESTRICTED_URL);
+    state.host = getHost(tab.url);
 
-    if (isRestricted(tab.url)) {
-      notify('captureError', { error: CONFIG.MESSAGES.RESTRICTED_URL });
-      resetState();
-      return { success: false, error: CONFIG.MESSAGES.RESTRICTED_URL };
+    if (kind === 'visible') return await captureVisibleArea(state);
+    if (kind === 'full') {
+      notify('captureProgress', { status: 'capturing', progress: 0 });
+      startCaptureTimeout();
     }
-
-    notify('captureProgress', { status: 'capturing', progress: 0 });
-
-    // Start timeout
-    startCaptureTimeout();
 
     const injected = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
@@ -269,14 +332,37 @@ async function startFullPage(msg) {
     });
     state.documentId = injected[0]?.documentId ?? null;
     await assertCaptureTarget(state);
-    if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-
-    await control(state, 'startScroll');
-    return isCurrent() ? { success: true } : { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
+    if (!isCurrent()) return stopped;
+    if (kind === 'area') startCaptureTimeout();
+    await control(state, kind === 'full' ? 'startScroll' : 'startSelection',
+      kind === 'area' ? { mode: ['rectangle', 'freeform'].includes(msg.mode) ? msg.mode : 'rectangle' } : {});
+    if (!isCurrent()) return stopped;
+    if (kind === 'area' && isCurrent()) notify('captureProgress', { status: 'selecting' });
+    return { success: true };
   } catch (err) {
-    if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-    await abortCapture(state, err.message);
-    return { success: false, error: err.message };
+    if (captureState !== state) return stopped;
+    const error = describeError(err);
+    await abortCapture(state, error);
+    return { success: false, error };
+  }
+}
+
+// ========== GÖRÜNEN ALAN ==========
+async function captureVisibleArea(state) {
+  state.isCapturing = false;
+  state.settling = true;
+  state.framePending = true;
+  notify('captureProgress', { status: 'processing' });
+  let image;
+  try {
+    image = await loadCaptureImage(await safeCapture(state));
+    await assertCaptureTarget(state);
+    state.framePending = false;
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    return await saveSingle(canvas);
+  } finally {
+    image?.close();
   }
 }
 
@@ -316,7 +402,10 @@ async function finishFullPage(kind) {
     if (tabId) {
       try { await control(state, 'restoreScroll'); } catch (_) {}
     }
-    if (hasFrames) await stitchAndSave();
+    if (hasFrames) {
+      if (kind === 'timeout') state.warning = CONFIG.MESSAGES.TIMEOUT_PARTIAL;
+      await stitchAndSave();
+    }
     else notify('captureError', { error: kind === 'timeout' ? CONFIG.MESSAGES.TIMEOUT_ERROR : CONFIG.MESSAGES.CAPTURE_STOPPED });
     return { success: true };
   } catch (error) {
@@ -332,136 +421,91 @@ async function handleCaptureTimeout() {
   await finishFullPage('timeout');
 }
 async function handleStopCapture() { return finishFullPage('stopped'); }
-// ========== MAX CAPTURES HANDLER ==========
-async function handleMaxCapturesReached(msg) {
-  console.warn('[Screenshot] Max captures reached:', msg.captureIndex);
-  notify('captureProgress', {
-    status: 'processing',
-    message: CONFIG.MESSAGES.MAX_CAPTURES_REACHED
-  });
-  // onViewport will handle the final stitching when isLast=true
-}
 
 // ========== CAPTURE WARNING HANDLER ==========
 function handleCaptureWarning(msg) {
-  console.warn('[Screenshot] Warning threshold reached:', msg.captureIndex);
   notify('captureWarning', {
     captureIndex: msg.captureIndex,
     estimatedTotal: msg.estimatedTotal,
-    message: `Sayfa çok uzun (tahmini ${msg.estimatedTotal} viewport). Maksimum ${CONFIG.MAX_CAPTURES} viewport yakalanacak.`
+    message: `Sayfa çok uzun (yaklaşık ${msg.estimatedTotal} bölüm). İlk ${CONFIG.MAX_CAPTURES} bölüm yakalanacak.`
   });
-}
-
-// ========== ALAN SEÇİMİ ==========
-async function startArea(msg) {
-  if (captureState.isCapturing || captureState.settling) return { success: false, error: 'Önce devam eden yakalamayı tamamla.' };
-  resetState();
-  const state = captureState;
-  const isCurrent = () => captureState === state && state.isCapturing;
-  state.isCapturing = true;
-  state.kind = 'area';
-  try {
-    captureState.formats = msg.formats || ['png'];
-    captureState.downloadMerged = typeof msg.downloadMerged === 'boolean' ? msg.downloadMerged : true;
-    captureState.downloadIndividual = msg.downloadIndividual || false;
-
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-    if (!tab) throw new Error('Sekme bulunamadı');
-    if (!Number.isInteger(tab.id) || !Number.isInteger(tab.windowId)) throw new Error(CONFIG.MESSAGES.INVALID);
-    state.tabId = tab.id;
-    state.windowId = tab.windowId;
-    state.jobId = crypto.randomUUID();
-    await assertCaptureTarget(state);
-
-    if (isRestricted(tab.url)) {
-      notify('captureError', { error: 'Bu sayfada çalışmaz' });
-      resetState();
-      return { success: false, error: CONFIG.MESSAGES.RESTRICTED_URL };
-    }
-
-    const injected = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: ['content/content.js']
-    });
-    state.documentId = injected[0]?.documentId ?? null;
-    await assertCaptureTarget(state);
-    if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-
-    startCaptureTimeout();
-    await control(state, 'startSelection', { mode: msg.mode ?? 'rectangle' });
-    if (isCurrent()) notify('captureProgress', { status: 'selecting' });
-    return isCurrent() ? { success: true } : { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-  } catch (err) {
-    if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-    await abortCapture(state, err.message);
-    return { success: false, error: err.message };
-  }
 }
 
 // ========== VIEWPORT YAKALAMA ==========
 async function onViewport(msg, sender) {
-  const activeState = captureState;
+  const state = captureState;
+  state.framePending = true;
   try {
-    // Check if capture was stopped
-    if (!activeState.isCapturing || activeState.kind !== 'full' || sender.tab?.id !== activeState.tabId) {
-      console.log('[Screenshot] Viewport message ignored - capture stopped');
-      return;
-    }
-    
-    activeState.framePending = true;
-    const dataUrl = await safeCapture(activeState);
-    if (captureState !== activeState || !activeState.isCapturing) return;
+    let dataUrl = await safeCapture(state);
+    if (msg.clip) dataUrl = await cropCapture(dataUrl, msg.clip, msg.devicePixelRatio);
+    if (state !== captureState || !state.isCapturing) return;
     const img = await loadCaptureImage(dataUrl);
     const { width, height } = img;
     img.close();
-    if (captureState !== activeState || !activeState.isCapturing) return;
-    await assertCaptureTarget(activeState);
-    const combinedHeight = Math.round(Math.min(msg.totalHeight, msg.scrollY + msg.viewportHeight) * msg.devicePixelRatio);
-    const limitReached = !pixelBudget(width, height, CONFIG.MAX_FRAME_PIXELS) ||
-      (activeState.downloadMerged && !pixelBudget(width, Math.max(height, combinedHeight))) ||
-      activeState.totalPixels + width * height > CONFIG.MAX_TOTAL_PIXELS ||
-      activeState.totalChars + dataUrl.length > CONFIG.MAX_TOTAL_CHARS;
-    activeState.framePending = false;
+    await assertCaptureTarget(state);
+    const limitReached = state.totalPixels + width * height > CONFIG.MAX_TOTAL_PIXELS ||
+      state.totalChars + dataUrl.length > CONFIG.MAX_TOTAL_CHARS;
     if (limitReached) {
-      if (activeState.captures.length) return finishFullPage('limit');
-      throw new Error(CONFIG.MESSAGES.LIMIT);
+      state.framePending = false;
+      if (!state.captures.length) throw new Error(CONFIG.MESSAGES.LIMIT);
+      state.warning = CONFIG.MESSAGES.LIMIT;
+      return finishFullPage('limit');
     }
-    activeState.totalHeight = msg.totalHeight;
-    activeState.viewportHeight = msg.viewportHeight;
-    activeState.viewportWidth = msg.viewportWidth;
-    activeState.dpr = msg.devicePixelRatio;
-    activeState.totalPixels += width * height;
-    activeState.totalChars += dataUrl.length;
-
-    captureState.captures.push({
-      dataUrl,
-      scrollY: msg.scrollY,
-      index: msg.captureIndex,
-      dpr: msg.devicePixelRatio || 1
-    });
-
+    const preview = await createPreview(dataUrl);
+    if (state !== captureState || !state.isCapturing) return;
+    await assertCaptureTarget(state);
+    state.framePending = false;
+    state.totalHeight = msg.totalHeight;
+    state.viewportHeight = msg.viewportHeight;
+    state.viewportWidth = msg.viewportWidth;
+    state.dpr = msg.devicePixelRatio;
+    state.isPanel ||= !!msg.clip;
+    state.totalChars += dataUrl.length;
+    state.totalPixels += width * height;
+    const capture = { dataUrl, preview, scrollY: msg.scrollY, index: msg.captureIndex };
+    state.captures.push(capture);
     notify('captureProgress', {
       status: 'capturing',
-      progress: msg.progress || 0,
+      progress: msg.progress,
       captureIndex: msg.captureIndex,
-      totalCaptures: Math.ceil(captureState.totalHeight / captureState.viewportHeight)
+      frame: toPreviewFrame(capture),
+      totalCaptures: Math.min(CONFIG.MAX_CAPTURES, Math.ceil(state.totalHeight / state.viewportHeight))
     });
-
-    // Reset timeout on each successful capture
     resetCaptureTimeout();
-
-    const tabId = sender.tab ? sender.tab.id : captureState.tabId;
-
-    if (msg.isLast || activeState.captures.length === CONFIG.MAX_CAPTURES) {
+    if (msg.isLast || state.captures.length === CONFIG.MAX_CAPTURES) {
+      if (!msg.isLast) state.warning = CONFIG.MESSAGES.LIMIT;
       await finishFullPage(msg.isLast ? 'done' : 'limit');
     } else {
-      await control(activeState, 'scrollNext');
+      await control(state, 'scrollNext');
     }
   } catch (err) {
-    if (captureState !== activeState || !activeState.isCapturing) return;
-    await abortCapture(activeState, err.message);
+    if (state !== captureState || !state.isCapturing) return;
+    state.framePending = false;
+    if (state.captures.length && err.message !== CONFIG.MESSAGES.TAB_CHANGED) {
+      state.warning = describeError(err);
+      return finishFullPage('stopped');
+    }
+    await abortCapture(state, describeError(err));
   }
+}
+
+// Paneldeki şerit için küçük kopya; tam boy kareler mesajla taşınmaz.
+async function createPreview(dataUrl) {
+  let image;
+  try {
+    image = await loadCaptureImage(dataUrl);
+    const scale = Math.min(1, CONFIG.PREVIEW_WIDTH / image.width, 1200 / image.height);
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    const preview = await canvasToDataUrl(canvas, 'jpeg');
+    return preview.length <= 1024 * 1024 ? preview : null;
+  } catch (_) { return null; }
+  finally { image?.close(); }
+}
+
+function toPreviewFrame({ preview, scrollY }) {
+  const { viewportWidth, viewportHeight, totalHeight, dpr } = captureState;
+  return { image: preview, top: scrollY, height: viewportHeight, pageWidth: viewportWidth, pageHeight: totalHeight, dpr };
 }
 
 // ========== ALAN SEÇİMİ HANDLER ==========
@@ -475,10 +519,7 @@ async function onAreaSelected(msg, sender) {
   let img;
   try {
     notify('captureProgress', { status: 'processing' });
-
-    const dataUrl = await safeCapture(state);
-    img = await loadCaptureImage(dataUrl);
-    if (captureState !== state || state.invalidated) return;
+    img = await loadCaptureImage(await safeCapture(state));
     await assertCaptureTarget(state);
     state.framePending = false;
 
@@ -490,22 +531,13 @@ async function onAreaSelected(msg, sender) {
     const sh = Math.round(b.height * dpr);
 
     if (!pixelBudget(sw, sh, CONFIG.MAX_FRAME_PIXELS) ||
-        sx < 0 || sy < 0 || sx + sw > img.width + 1 || sy + sh > img.height + 1)
-      throw new Error(CONFIG.MESSAGES.LIMIT);
+        sx < 0 || sy < 0 || sx + sw > img.width + 1 || sy + sh > img.height + 1) throw new Error(CONFIG.MESSAGES.LIMIT);
     const canvas = new OffscreenCanvas(sw, sh);
     const ctx = canvas.getContext('2d');
 
     // Serbest çizim için clip path kullan
     if (msg.path && msg.path.length > 2) {
-      console.log('[Screenshot] Using clip path for freeform selection');
-      
-      // PDF için koyu gri background (transparent desteklenmediği için)
-      const formats = captureState.formats || ['png'];
-      if (formats.includes('pdf')) {
-        ctx.fillStyle = '#2a2a2a';  // Koyu gri
-        ctx.fillRect(0, 0, sw, sh);
-      }
-      
+      state.transparent = true;
       ctx.save();
       ctx.beginPath();
       
@@ -529,46 +561,100 @@ async function onAreaSelected(msg, sender) {
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
     }
     
-    if (captureState === state) await saveCapture(canvas);
+    if (captureState === state) await saveSingle(canvas);
   } catch (err) {
-    if (captureState === state && !state.invalidated) await abortCapture(state, err.message);
-  } finally {
-    img?.close();
-  }
+    if (captureState === state && !state.invalidated) await abortCapture(state, describeError(err));
+  } finally { img?.close(); }
 }
 
 // ========== BİRLEŞTİRME ==========
 async function stitchAndSave() {
-  const { captures, totalHeight, viewportHeight, dpr, downloadMerged } = captureState;
-  if (!captures.length) { resetState(); return; }
-  if (!downloadMerged) return saveCapture(null);
+  const result = createResult();
+  if (captureState.downloadMerged || captureState.openEditor) {
+    try {
+      await stitchCaptures((canvas, part, total) => saveCanvas(canvas, result, part, total));
+    } catch (error) {
+      console.error('[Screenshot] Stitch error:', error);
+      result.errors.push('Birleştirilmiş: ' + error.message);
+    }
+  }
+  if (captureState.downloadIndividual) {
+    try {
+      result.downloadId = await createIndividualZip();
+      result.files.push('ZIP');
+      result.saved = true;
+    } catch (error) {
+      console.error('[Screenshot] ZIP creation error:', error);
+      result.errors.push('ZIP: ' + error.message);
+    }
+  }
+  reportResult(result);
+}
+
+// Kareleri sırayla açıp birleştirir. Tuval sınırını aşan sayfalar birden fazla parçaya bölünür.
+async function stitchCaptures(onCanvas) {
+  const { captures, totalHeight, viewportHeight, dpr } = captureState;
   captures.sort((a, b) => a.index - b.index);
   const firstImage = await loadCaptureImage(captures[0].dataUrl);
+  const width = firstImage.width;
   const lastCapture = captures[captures.length - 1];
   const height = captures.length === 1 ? firstImage.height
     : Math.min(Math.round((lastCapture.scrollY + viewportHeight) * dpr), Math.round(totalHeight * dpr));
-  if (!pixelBudget(firstImage.width, height)) { firstImage.close(); throw new Error(CONFIG.MESSAGES.LIMIT); }
-  const canvas = new OffscreenCanvas(firstImage.width, height);
-  const context = canvas.getContext('2d');
+  if (!Number.isInteger(height) || height < 1 || height * width > CONFIG.MAX_TOTAL_PIXELS) {
+    firstImage.close();
+    throw new Error(CONFIG.MESSAGES.LIMIT);
+  }
+  const partHeight = Math.min(CONFIG.MAX_CANVAS_EDGE, Math.floor(CONFIG.MAX_CANVAS_AREA / width));
+  const total = Math.ceil(height / partHeight);
+  let part = 0;
+  let canvas = new OffscreenCanvas(width, Math.min(partHeight, height));
+  let context = canvas.getContext('2d');
   let coveredBottom = 0;
+
   for (let index = 0; index < captures.length; index++) {
     const image = index === 0 ? firstImage : await loadCaptureImage(captures[index].dataUrl);
     try {
-      const destinationY = Math.round(captures[index].scrollY * dpr);
-      const sourceY = Math.max(0, coveredBottom - destinationY);
-      const drawHeight = Math.min(image.height - sourceY, height - destinationY - sourceY);
-      if (drawHeight > 0) {
-        context.drawImage(image, 0, sourceY, image.width, drawHeight, 0, destinationY + sourceY, image.width, drawHeight);
-        coveredBottom = destinationY + sourceY + drawHeight;
+      const top = Math.round(captures[index].scrollY * dpr);
+      const bottom = Math.min(top + image.height, height);
+      let y = Math.max(top, coveredBottom);
+      while (y < bottom) {
+        const partTop = part * partHeight;
+        const drawHeight = Math.min(bottom, partTop + canvas.height) - y;
+        if (drawHeight <= 0) {
+          await onCanvas(canvas, part, total);
+          part++;
+          canvas = new OffscreenCanvas(width, Math.min(partHeight, height - part * partHeight));
+          context = canvas.getContext('2d');
+          continue;
+        }
+        context.drawImage(image, 0, y - top, image.width, drawHeight, 0, y - partTop, image.width, drawHeight);
+        y += drawHeight;
       }
+      coveredBottom = Math.max(coveredBottom, bottom);
     } finally {
       image.close();
     }
   }
-  await saveCapture(canvas);
+  await onCanvas(canvas, part, total);
+}
+
+async function cropCapture(dataUrl, clip, dpr) {
+  const image = await loadCaptureImage(dataUrl);
+  try {
+    const [x, y, width, height] = [clip.x, clip.y, clip.width, clip.height].map(value => Math.round(value * dpr));
+    if (!pixelBudget(width, height, CONFIG.MAX_FRAME_PIXELS) || x < 0 || y < 0 ||
+        x + width > image.width + 1 || y + height > image.height + 1) throw new Error(CONFIG.MESSAGES.LIMIT);
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext('2d').drawImage(image, x, y, width, height, 0, 0, width, height);
+    return await canvasToDataUrl(canvas, 'png');
+  } finally {
+    image.close();
+  }
 }
 
 async function loadCaptureImage(dataUrl) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > CONFIG.MAX_FRAME_CHARS)
+    throw new Error(CONFIG.MESSAGES.LIMIT);
   const blob = await (await fetch(dataUrl)).blob();
   const img = await createImageBitmap(blob);
   if (!pixelBudget(img.width, img.height, CONFIG.MAX_FRAME_PIXELS)) {
@@ -593,103 +679,84 @@ async function ensureOffscreen() {
   await offscreenCreation;
 }
 
-// ========== KAYDET (PNG + PDF) ==========
-async function saveCapture(canvas) {
-  const formats = captureState.formats || ['png'];
-  const downloadMerged = captureState.downloadMerged;
-  const downloadIndividual = captureState.downloadIndividual;
-  
-  const errors = [];
-  let mergedSuccess = false;
-  let zipSuccess = false;
-  let pngDownloaded = false;
-  let pdfDownloaded = false;
-
-  // BİRLEŞTİRİLMİŞ DOSYA KAYDET
-  if (downloadMerged) {
-    try {
-      const blob = await canvas.convertToBlob({ type: 'image/png' });
-      const pngUrl = await blobToDataUrl(blob);
-
-      // PNG kaydet
-      if (formats.includes('png')) {
-        try {
-          const filename = makeName('png');
-          console.log('[Screenshot] Downloading merged PNG:', filename);
-          
-          await chrome.downloads.download({
-            url: pngUrl,
-            filename: filename
-          });
-          pngDownloaded = true;
-          console.log('[Screenshot] Merged PNG downloaded successfully');
-        } catch (pngErr) {
-          console.error('[Screenshot] Merged PNG download error:', pngErr);
-          errors.push('PNG indirme hatası: ' + pngErr.message);
-        }
-      }
-
-      // PDF kaydet — ÇOK SAYFALI DESTEK
-      if (formats.includes('pdf')) {
-        try {
-          console.log('[Screenshot] Starting merged PDF creation...');
-          await ensureOffscreen();
-
-          const MAX_PAGE_HEIGHT = 15000;
-          
-          if (canvas.height > MAX_PAGE_HEIGHT) {
-            console.log('[Screenshot] Creating multi-page PDF (height:', canvas.height, ')');
-            await createMultiPagePdfFromCanvas(canvas);
-            pdfDownloaded = true;
-          } else {
-            console.log('[Screenshot] Creating single-page PDF (width:', canvas.width, 'height:', canvas.height, ')');
-            const pdfDataUrl = await createSinglePagePdf(pngUrl, canvas.width, canvas.height);
-            console.log('[Screenshot] PDF created, downloading...');
-            
-            const pdfFilename = makeName('pdf');
-            await chrome.downloads.download({
-              url: pdfDataUrl,
-              filename: pdfFilename
-            });
-            pdfDownloaded = true;
-            console.log('[Screenshot] Merged PDF downloaded successfully');
-          }
-        } catch (pdfErr) {
-          console.error('[Screenshot] Merged PDF error:', pdfErr);
-          console.error('[Screenshot] PDF error stack:', pdfErr.stack);
-          errors.push('PDF oluşturma hatası: ' + pdfErr.message);
-        }
-      }
-      
-      mergedSuccess = pngDownloaded || pdfDownloaded;
-    } catch (err) {
-      console.error('[Screenshot] Merged save error:', err);
-      errors.push('Birleştirilmiş: ' + err.message);
-    }
-  }
-
-  // TEK TEK İNDİRME - ZIP OLUŞTUR (bağımsız)
-  if (downloadIndividual && captureState.captures.length > 0) {
-    try {
-      console.log('[Screenshot] Creating ZIP with individual captures');
-      await createIndividualZip();
-      zipSuccess = true;
-    } catch (zipErr) {
-      console.error('[Screenshot] ZIP creation error:', zipErr);
-      errors.push('ZIP: ' + zipErr.message);
-    }
-  }
-
-  // Başarı bildirimi
-  if (mergedSuccess || zipSuccess) {
-    notify('captureComplete', { success: true, warning: errors.join(' · ') });
-  } else {
-    notify('captureError', { error: errors.join(' · ') || 'Kaydedilecek bir çıktı bulunamadı. Yeniden yakalamayı dene.' });
-  }
-  
-  resetState();
+// ========== KAYDET ==========
+function createResult() {
+  return { saved: false, openedEditor: false, errors: [], files: [], width: 0, height: 0, downloadId: null };
 }
 
+async function saveSingle(canvas) {
+  const result = createResult();
+  await saveCanvas(canvas, result);
+  return reportResult(result);
+}
+
+async function saveCanvas(canvas, result, part = 0, total = 1) {
+  const { formats, openEditor, transparent } = captureState;
+  result.width = canvas.width;
+  result.height += canvas.height;
+  const suffix = total > 1 ? String(part + 1).padStart(String(total).length, '0') : '';
+  if (openEditor) {
+    try {
+      await openInEditor(canvas, suffix);
+      result.saved = result.openedEditor = true;
+      return;
+    } catch (error) {
+      console.error('[Screenshot] Editor error:', error);
+      result.errors.push('Düzenleyici açılamadı: ' + error.message);
+    }
+  }
+
+  // JPG ve PDF saydamlık taşımaz; serbest çizimin dışında kalan alan koyu gri olur. PNG saydam kalır.
+  const opaque = transparent && formats.some(format => format !== 'png') ? flattenCanvas(canvas) : canvas;
+  let pngUrl = null;
+  for (const format of formats) {
+    try {
+      let url;
+      if (format === 'jpeg') {
+        url = await canvasToDataUrl(opaque, 'jpeg');
+      } else if (format === 'png') {
+        url = pngUrl = await canvasToDataUrl(canvas, 'png');
+      } else {
+        url = await createPdfFromCanvas(opaque, opaque === canvas ? pngUrl : null);
+      }
+      result.downloadId = await chrome.downloads.download({ url, filename: makeName(format, suffix) });
+      if (part === 0) result.files.push(formatLabel(format));
+      result.saved = true;
+    } catch (error) {
+      console.error(`[Screenshot] ${format} save error:`, error);
+      result.errors.push(`${formatLabel(format)} kaydedilemedi: ${error.message}`);
+    }
+  }
+}
+
+async function openInEditor(canvas, suffix) {
+  const blob = await canvas.convertToBlob({ type: 'image/png' });
+  await captureStore.purge().catch(() => {});
+  const id = await captureStore.put({ blob, name: makeName('', suffix) });
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`editor/editor.html?id=${id}`) });
+}
+
+function flattenCanvas(canvas) {
+  const flat = new OffscreenCanvas(canvas.width, canvas.height);
+  const context = flat.getContext('2d');
+  context.fillStyle = '#2a2a2a';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(canvas, 0, 0);
+  return flat;
+}
+
+function reportResult({ saved, openedEditor, errors, ...output }) {
+  const message = openedEditor ? CONFIG.MESSAGES.OPENED_EDITOR : captureState.isPanel ? CONFIG.MESSAGES.PANEL_SAVED : '';
+  const problems = [captureState.warning, ...errors].filter(Boolean).join('. ');
+  resetState();
+  if (saved) {
+    notify('captureComplete', { success: true, warning: problems, openedEditor, output, ...(message ? { message } : {}) });
+    return { success: true };
+  }
+  const error = problems || 'Kaydedilecek bir çıktı bulunamadı. Yeniden yakalamayı dene.';
+  notify('captureError', { error });
+  return { success: false, error };
+}
 
 // ========== YARDIMCILAR ==========
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -697,26 +764,57 @@ function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 function notify(action, data) {
   if (['captureProgress', 'captureComplete', 'captureError', 'selectionCancelled'].includes(action)) {
     captureSnapshot = { action, ...data };
+    updateBadge(captureSnapshot);
   }
   // Sadece popup'a mesaj gönder — offscreen document'a gereksiz broadcast yapma
   // Popup yoksa hata sessizce yutulur
   chrome.runtime.sendMessage({ action, ...data }).catch(() => {});
 }
 
-function makeName(ext) {
-  const d = new Date();
-  const p = n => String(n).padStart(2, '0');
-  const filename = `screenshot_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`;
-  console.log('[Screenshot] Generated filename:', filename);
-  return filename;
+// ========== SİMGE ROZETİ ==========
+// Panel kapalıyken (kısayolla yakalama gibi) ilerlemeyi ve sonucu simge üzerinde gösterir.
+let badgeTimeoutId = null;
+
+function setBadge(text, color, title = '', textColor = '#ffffff') {
+  clearTimeout(badgeTimeoutId);
+  // Boş başlık, manifest'teki uzantı adına döner.
+  const updates = [chrome.action.setBadgeText({ text }), chrome.action.setTitle({ title })];
+  if (color) updates.push(chrome.action.setBadgeBackgroundColor({ color }), chrome.action.setBadgeTextColor({ color: textColor }));
+  Promise.all(updates).catch(() => {});
 }
 
-function makeNameIndexed(ext, index, total) {
+function clearBadge() { setBadge(''); }
+
+function updateBadge({ action, status, progress, error, warning }) {
+  if (action === 'captureError') return setBadge('!', '#b3261e', error);
+  if (action === 'captureComplete') {
+    if (warning) return setBadge('!', '#8a5a00', warning);
+    setBadge('✓', '#1f7a45');
+    badgeTimeoutId = setTimeout(clearBadge, 4000);
+    return;
+  }
+  if (action === 'captureProgress' && status === 'capturing') return setBadge(`${Math.min(100, progress || 0)}%`, '#ffd84a', '', '#0c211b');
+  if (action === 'captureProgress' && status === 'processing') return setBadge('…', '#ffd84a', '', '#0c211b');
+  clearBadge();
+}
+
+// ========== DOSYA ADLARI ==========
+function formatLabel(format) { return format === 'jpeg' ? 'JPG' : format.toUpperCase(); }
+
+function makeName(format, suffix = '', prefix = 'screenshot') {
   const d = new Date();
   const p = n => String(n).padStart(2, '0');
-  const indexStr = String(index).padStart(String(total).length, '0');
-  const filename = `screenshot_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}_${indexStr}.${ext}`;
-  return filename;
+  const date = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  const time = `${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+  const base = [prefix, captureState.host, date, time, suffix].filter(Boolean).join('_');
+  return format ? `${base}.${format === 'jpeg' ? 'jpg' : format}` : base;
+}
+
+async function canvasToDataUrl(canvas, format) {
+  return blobToDataUrl(await canvas.convertToBlob({
+    type: `image/${format}`,
+    ...(format === 'jpeg' ? { quality: CONFIG.JPEG_QUALITY } : {})
+  }));
 }
 
 function blobToDataUrl(blob) {
@@ -809,123 +907,59 @@ function requestOffscreen(payload) {
   });
 }
 
-// ========== ÇOK SAYFALI PDF OLUŞTUR ==========
-async function createMultiPagePdfFromCanvas(canvas) {
+// ========== PDF OLUŞTUR ==========
+async function createPdfFromCanvas(canvas, pngUrl) {
+  const MAX_PAGE_HEIGHT = 15000;
   const PAGE_HEIGHT = 11000;
-  const totalPages = Math.ceil(canvas.height / PAGE_HEIGHT);
-  
-  console.log('[Screenshot] Splitting into', totalPages, 'pages');
-  
-  const pageDataUrls = [];
-  for (let i = 0; i < totalPages; i++) {
-    const startY = i * PAGE_HEIGHT;
-    const pageH = Math.min(PAGE_HEIGHT, canvas.height - startY);
-    
-    const pageCanvas = new OffscreenCanvas(canvas.width, pageH);
-    const ctx = pageCanvas.getContext('2d');
-    
-    ctx.drawImage(canvas, 0, startY, canvas.width, pageH, 0, 0, canvas.width, pageH);
-    
-    const pageBlob = await pageCanvas.convertToBlob({ type: 'image/png' });
-    const pageDataUrl = await blobToDataUrl(pageBlob);
-    if (pageDataUrls.reduce((size, page) => size + page.dataUrl.length, 0) + pageDataUrl.length > CONFIG.MAX_TOTAL_CHARS)
-      throw new Error(CONFIG.MESSAGES.LIMIT);
-    pageDataUrls.push({ dataUrl: pageDataUrl, width: canvas.width, height: pageH });
+  await ensureOffscreen();
+  if (canvas.height <= MAX_PAGE_HEIGHT) {
+    return createSinglePagePdf(pngUrl || await canvasToDataUrl(canvas, 'png'), canvas.width, canvas.height);
   }
-  
-  const pdfDataUrl = await createMultiPagePdf(pageDataUrls);
-  
-  const pdfFilename = makeName('pdf');
-  console.log('[Screenshot] Downloading multi-page PDF:', pdfFilename);
-  
-  await chrome.downloads.download({
-    url: pdfDataUrl,
-    filename: pdfFilename
-  });
-}
-
-// ========== ÇOK SAYFALI PDF PORT İLETİŞİMİ ==========
-function createMultiPagePdf(pages) {
+  const pages = [];
+  for (let startY = 0; startY < canvas.height; startY += PAGE_HEIGHT) {
+    const height = Math.min(PAGE_HEIGHT, canvas.height - startY);
+    const page = new OffscreenCanvas(canvas.width, height);
+    page.getContext('2d').drawImage(canvas, 0, startY, canvas.width, height, 0, 0, canvas.width, height);
+    const dataUrl = await canvasToDataUrl(page, 'png');
+    if (pages.reduce((sum, item) => sum + item.dataUrl.length, 0) + dataUrl.length > CONFIG.MAX_TOTAL_CHARS)
+      throw new Error(CONFIG.MESSAGES.LIMIT);
+    pages.push({ dataUrl, width: canvas.width, height });
+  }
   return requestOffscreen({ action: 'createMultiPagePdf', pages });
 }
 
 // ========== TEK TEK DOSYALARI ZIP İÇİNDE İNDİR ==========
 async function createIndividualZip() {
   const { captures, formats } = captureState;
-  if (!captures.length) return;
-
   await ensureOffscreen();
-  await sleep(100);
 
   const files = [];
   let fileChars = 0;
-  function addFile(file) {
-    if (fileChars + file.data.length > CONFIG.MAX_TOTAL_CHARS) throw new Error(CONFIG.MESSAGES.LIMIT);
-    fileChars += file.data.length;
-    files.push(file);
-  }
   for (let i = 0; i < captures.length; i++) {
-    const cap = captures[i];
-    const pngDataUrl = cap.dataUrl;
-    
-    if (formats.includes('png')) {
-      addFile({
-        name: makeNameIndexed('png', i + 1, captures.length),
-        data: pngDataUrl,
-        type: 'png'
-      });
-    }
-    
-    if (formats.includes('pdf')) {
-      try {
-        const blob = await (await fetch(pngDataUrl)).blob();
-        const image = await createImageBitmap(blob);
-        const { width, height } = image;
-        image.close();
-        const pdfDataUrl = await createSinglePagePdf(pngDataUrl, width, height);
-        console.log('[Screenshot] Individual PDF', i + 1, 'created successfully');
-        addFile({
-          name: makeNameIndexed('pdf', i + 1, captures.length),
-          data: pdfDataUrl,
-          type: 'pdf'
-        });
-        // Kısa bekleme - offscreen document'ın hazır olması için
-        await sleep(300);
-      } catch (pdfErr) {
-        console.error('[Screenshot] PDF creation failed for capture', i + 1, ':', pdfErr);
-        console.error('[Screenshot] PDF error stack:', pdfErr.stack);
-        // PDF oluşturulamazsa sadece PNG'yi ekle, devam et
-        if (!formats.includes('png')) {
-          // Sadece PDF seçiliyse ve başarısız olursa, hata fırlat
-          throw new Error('PDF oluşturulamadı: ' + pdfErr.message);
-        }
+    const pngUrl = captures[i].dataUrl;
+    const suffix = String(i + 1).padStart(String(captures.length).length, '0');
+    const add = (format, data) => {
+      if (fileChars + data.length > CONFIG.MAX_TOTAL_CHARS) throw new Error(CONFIG.MESSAGES.LIMIT);
+      fileChars += data.length;
+      files.push({ name: makeName(format, suffix), data, type: format });
+    };
+    if (formats.includes('png')) add('png', pngUrl);
+    if (formats.length === 1 && formats[0] === 'png') continue;
+
+    const image = await loadCaptureImage(pngUrl);
+    const { width, height } = image;
+    try {
+      if (formats.includes('jpeg')) {
+        const canvas = new OffscreenCanvas(width, height);
+        canvas.getContext('2d').drawImage(image, 0, 0);
+        add('jpeg', await canvasToDataUrl(canvas, 'jpeg'));
       }
+    } finally {
+      image.close();
     }
+    if (formats.includes('pdf')) add('pdf', await createSinglePagePdf(pngUrl, width, height));
   }
 
-  if (files.length === 0) {
-    throw new Error('ZIP için dosya oluşturulamadı');
-  }
-
-  const zipDataUrl = await createZipFile(files);
-  
-  const zipFilename = makeZipName();
-  console.log('[Screenshot] Downloading ZIP:', zipFilename, '(', files.length, 'files)');
-  
-  await chrome.downloads.download({
-    url: zipDataUrl,
-    filename: zipFilename
-  });
-}
-
-// ========== ZIP DOSYASI OLUŞTUR ==========
-function createZipFile(files) {
-  return requestOffscreen({ action: 'createZip', files });
-}
-
-function makeZipName() {
-  const d = new Date();
-  const p = n => String(n).padStart(2, '0');
-  const filename = `screenshots_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.zip`;
-  return filename;
+  const url = await requestOffscreen({ action: 'createZip', files });
+  return chrome.downloads.download({ url, filename: makeName('zip', '', 'screenshots') });
 }

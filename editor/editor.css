@@ -1,0 +1,107 @@
+@font-face { font-family: 'National Park'; src: url('../fonts/national-park-regular.ttf') format('truetype'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'National Park'; src: url('../fonts/national-park-bold.ttf') format('truetype'); font-weight: 700; font-display: block; }
+
+:root {
+  color-scheme: dark;
+  --mat: #14594a;
+  --desk: #0d4135;
+  --desk-raised: #185546;
+  --line: #3d7a6a;
+  --paper: #f7faf8;
+  --soft: #b9d6cc;
+  --ink: #0c211b;
+  --mark: #ffd84a;
+  --alert: #ffc6b5;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --rail: 84px;
+  --tool: 58px;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--desk); color: var(--paper); }
+/* Chrome uzantı sayfalarında body'ye kendi yazı tipini ve %75 boyutu verir; bu yüzden doğrudan body'de tanımlanır. */
+body { display: grid; grid-template: 'top top' auto 'rail stage' minmax(0, 1fr) 'rail foot' auto / var(--rail) minmax(0, 1fr); overflow: hidden; font: 14px/1.4 'National Park', 'Segoe UI', sans-serif; }
+h2, p, fieldset { margin: 0; }
+fieldset { min-width: 0; padding: 0; border: 0; }
+button, input { font: inherit; color: inherit; }
+button { padding: 0; border: 0; background: none; cursor: pointer; }
+button:disabled { opacity: .4; cursor: default; }
+label { cursor: pointer; }
+label input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+button:focus-visible, label:has(:focus-visible) { outline: 2px solid var(--mark); outline-offset: 2px; }
+.scroller:focus-visible { outline: 2px solid var(--mark); outline-offset: -2px; }
+::selection { background: var(--mark); color: var(--ink); }
+[hidden] { display: none !important; }
+svg { width: 22px; height: 22px; fill: currentColor; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ===== Üst şerit ===== */
+.topbar { grid-area: top; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; min-height: 64px; padding: 10px 16px 10px 20px; }
+.history { display: flex; gap: 2px; }
+.icon-button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 7px; transition: background-color 140ms ease, transform 140ms var(--ease-out); }
+.icon-button:active:not(:disabled) { transform: scale(.94); }
+.options { display: flex; align-items: center; gap: 24px; }
+.colors, .weights { display: flex; gap: 2px; }
+.colors:disabled, .weights:disabled { display: none; }
+.colors label, .weights label { position: relative; display: grid; place-items: center; width: 34px; height: 40px; border-radius: 7px; }
+.colors span { width: 22px; height: 22px; border-radius: 50%; background: var(--swatch); box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); transition: box-shadow 160ms var(--ease-out), transform 160ms var(--ease-out); }
+.colors :checked + span { transform: scale(.82); box-shadow: 0 0 0 3px var(--desk), 0 0 0 6px var(--paper); }
+.weights span { width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--soft); transition: background-color 140ms ease; }
+.weights label:has(:checked) { background: var(--desk-raised); }
+.weights :checked + span { background: var(--paper); }
+
+.export { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.formats { display: flex; gap: 2px; margin-right: 4px; }
+.formats label { position: relative; border-radius: 5px; }
+.formats span { display: block; padding: 7px 11px 8px; border-radius: 5px; color: var(--soft); font-weight: 700; transition: background-color 140ms ease, color 140ms ease; }
+.formats :checked + span { background: var(--paper); color: var(--ink); }
+.button { min-width: 108px; min-height: 42px; padding: 0 18px 1px; border: 1px solid var(--soft); border-radius: 7px; font-size: 16px; font-weight: 700; white-space: nowrap; transition: transform 140ms var(--ease-out), background-color 140ms ease; }
+.button:active:not(:disabled) { transform: scale(.97); }
+.button.primary { border-color: var(--mark); background: var(--mark); color: var(--ink); }
+.button.primary:focus-visible { outline-color: var(--paper); }
+/* Metin değişirken iki yazı üst üste binmesin diye kısa bir bulanıklıkla köprülenir. */
+.button span { display: inline-block; transition: filter 160ms ease, opacity 160ms ease; }
+.button.is-changing span { filter: blur(3px); opacity: .3; }
+
+/* ===== Araçlar ===== */
+.rail { grid-area: rail; position: relative; overflow-y: auto; scrollbar-width: none; }
+.tool { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: var(--tool); color: var(--soft); font-size: 13px; line-height: 1; transition: color 140ms ease; }
+.tool:has(:checked) { color: var(--ink); font-weight: 700; }
+.tool:has(:focus-visible) { outline-offset: -4px; border-radius: 9px; }
+.tool:has(:checked):has(:focus-visible) { outline-color: var(--ink); }
+.tool-marker { position: absolute; top: 0; left: 8px; right: 0; height: var(--tool); border-radius: 7px 0 0 7px; background: var(--mark); transition: transform 220ms var(--ease-out); }
+.tool-marker.is-instant { transition: none; }
+
+/* ===== Mat ===== */
+.stage { grid-area: stage; position: relative; min-height: 0; background: var(--mat); }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 200ms var(--ease-out), transform 320ms var(--ease-out); }
+body[data-state="loading"] #view { opacity: 0; transform: translateY(14px); }
+.scroller { position: absolute; inset: 0; display: flex; overflow: auto; padding: 28px 28px 28px 74px; scrollbar-color: var(--line) transparent; }
+.sheet { position: relative; flex: 0 0 auto; margin: auto; cursor: crosshair; touch-action: none; user-select: none; }
+.sheet[data-tool="text"] { cursor: text; }
+.text-input { position: absolute; margin: 0; padding: 0; border: 0; outline: 2px solid var(--mark); outline-offset: 5px; background: transparent; font-family: 'National Park', 'Segoe UI', sans-serif; font-weight: 700; line-height: 1.25; white-space: pre; overflow: hidden; resize: none; field-sizing: content; min-width: 1em; }
+.notice { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 24px 74px; background: var(--mat); }
+.notice h2 { font-size: 34px; letter-spacing: -.03em; line-height: 1.1; }
+.notice p { max-width: 44ch; color: var(--soft); font-size: 17px; text-wrap: pretty; }
+
+/* ===== Alt şerit ===== */
+.footer { grid-area: foot; display: flex; align-items: center; gap: 20px; min-height: 44px; padding: 2px 12px 2px 16px; color: var(--soft); }
+#dimensions, #zoomValue { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#status { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+body[data-state="error"] #status { color: var(--alert); }
+.zoom { display: flex; align-items: center; }
+.zoom .icon-button { width: 36px; height: 36px; }
+.zoom svg { width: 18px; height: 18px; }
+#zoomFit { min-width: 56px; height: 36px; border-radius: 7px; }
+#zoomFit output { cursor: inherit; }
+
+@media (max-height: 640px) { :root { --tool: 48px; } }
+@media (hover: hover) and (pointer: fine) {
+  .icon-button:hover:not(:disabled), .button:not(.primary):hover:not(:disabled), #zoomFit:hover:not(:disabled), .formats label:hover :not(:checked) + span, .weights label:hover { background: var(--desk-raised); }
+  .button.primary:hover:not(:disabled) { background: #ffe27a; }
+  .tool:hover:not(:has(:checked)) { color: var(--paper); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-marker, .colors span, .icon-button, .button { transition: none; }
+  #view { transition: opacity 200ms ease; transform: none !important; }
+}

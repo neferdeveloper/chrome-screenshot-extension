@@ -3,57 +3,39 @@
     "message": "Ekran Görüntüsü Aracı"
   },
   "extDescription": {
-    "message": "Tam sayfa ve seçili alan ekran görüntüsü alma aracı"
+    "message": "Tam sayfa, görünen alan veya seçili alan ekran görüntüsü alma ve düzenleme aracı"
   },
   "btnFullPage": {
-    "message": "Tam sayfa yakala"
+    "message": "Tam sayfa"
   },
-  "btnAreaSelect": {
-    "message": "Bir alan seç"
+  "btnVisible": {
+    "message": "Görünen alan"
   },
-  "modeRectangle": {
-    "message": "Dikdörtgen"
+  "commandFull": {
+    "message": "Tam sayfayı yakala"
   },
-  "modeFreeform": {
-    "message": "Serbest çizim"
+  "commandVisible": {
+    "message": "Görünen alanı yakala"
   },
-  "formatPng": {
-    "message": "PNG"
-  },
-  "formatPdf": {
-    "message": "PDF"
-  },
-  "downloadMerged": {
-    "message": "Birleştirilmiş tam sayfa"
-  },
-  "downloadIndividual": {
-    "message": "Tek tek (ZIP içinde)"
-  },
-  "statusReady": {
-    "message": "Yakalamaya hazır"
+  "commandArea": {
+    "message": "Bir alan seçip yakala"
   },
   "statusCapturing": {
-    "message": "Yakalanıyor..."
+    "message": "Yakalanıyor"
   },
   "statusProcessing": {
-    "message": "İşleniyor..."
+    "message": "Dosya hazırlanıyor"
   },
   "statusComplete": {
-    "message": "Dosyalar indirmeye gönderildi"
+    "message": "Son yakalama kaydedildi"
   },
   "errorCapture": {
-    "message": "Yakalama sırasında hata oluştu"
+    "message": "Yakalama tamamlanamadı. Sayfayı yenileyip tekrar dene."
   },
-  "errorDownload": {
-    "message": "İndirme sırasında hata oluştu"
+  "btnRectangle": {
+    "message": "Dikdörtgen seç"
   },
-  "errorPdfLib": {
-    "message": "PDF kütüphanesi yüklenemedi"
-  },
-  "errorRestrictedUrl": {
-    "message": "Bu sayfada ekran görüntüsü alınamaz (kısıtlı URL)"
-  },
-  "shortcutHint": {
-    "message": "Kısayol: Alt+Shift+P"
+  "btnFreeform": {
+    "message": "Serbest çiz"
   }
 }

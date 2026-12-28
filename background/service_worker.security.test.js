@@ -106,11 +106,10 @@ test('actual image dimensions and bytes are bounded', async () => {
 test('total pixel budget saves only the safe captured portion', async () => {
   const worker = createWorker({ width: 4000, height: 4000 });
   await worker.dispatch({ action: 'captureFullPage' });
-  for (let index = 0; index <= 3; index++) {
+  for (let index = 0; index <= 6; index++) {
     await worker.dispatch(viewport({ totalHeight: 40000, viewportWidth: 4000, viewportHeight: 4000,
       scrollY: 4000 * index, captureIndex: index, isLast: false, progress: 10 * (index + 1) }));
   }
-  expect(worker.OffscreenCanvas).toHaveBeenCalledTimes(1);
-  expect(worker.OffscreenCanvas).toHaveBeenCalledWith(4000, 12000);
-  expect(worker.chrome.downloads.download).toHaveBeenCalledTimes(1);
+  expect(worker.OffscreenCanvas.mock.calls).toEqual([[4000, 12000], [4000, 12000]]);
+  expect(worker.chrome.downloads.download).toHaveBeenCalledTimes(2);
 });

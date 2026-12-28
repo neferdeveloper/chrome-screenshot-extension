@@ -5,10 +5,11 @@ const source = fs.readFileSync(path.join(__dirname, 'service_worker.js'), 'utf8'
 
 function createWorker({ width = 1200, height = 800, pngData = 'data:image/png;base64,dGVzdA==', resultData } = {}) {
   let listener;
+  let runCommand;
   const ports = [];
   const callbacks = {};
   const event = name => ({ addListener: callback => { callbacks[name] = callback; } });
-  const popupSender = { id: 'test-extension', url: 'chrome-extension://test-extension/popup/popup.html' };
+  const popupSender = { id: 'test-extension', url: 'chrome-extension://test/popup/popup.html' };
   const contentSender = { id: 'test-extension', frameId: 0, tab: { id: 42, windowId: 7 }, documentId: 'document' };
   let jobCounter = 0;
   let jobId;
@@ -16,8 +17,10 @@ function createWorker({ width = 1200, height = 800, pngData = 'data:image/png;ba
   const context = { drawImage: jest.fn(), beginPath: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(), closePath: jest.fn(), clip: jest.fn(), save: jest.fn(), restore: jest.fn(), fillRect: jest.fn() };
   const chrome = {
     runtime: {
-      id: 'test-extension', getURL: file => 'chrome-extension://test-extension/' + file,
+      id: 'test-extension',
       onMessage: { addListener: handler => { listener = handler; } },
+      onStartup: { addListener: jest.fn() },
+      getURL: file => `chrome-extension://test/${file}`,
       sendMessage: jest.fn().mockResolvedValue(undefined),
       connect: jest.fn(({ name }) => {
         let receive;
@@ -54,7 +57,17 @@ function createWorker({ width = 1200, height = 800, pngData = 'data:image/png;ba
         return port;
       })
     },
+    commands: { onCommand: { addListener: handler => { runCommand = handler; } } },
+    action: {
+      setBadgeText: jest.fn().mockResolvedValue(undefined),
+      setBadgeBackgroundColor: jest.fn().mockResolvedValue(undefined),
+      setBadgeTextColor: jest.fn().mockResolvedValue(undefined),
+      setTitle: jest.fn().mockResolvedValue(undefined)
+    },
+    storage: { local: { get: jest.fn().mockResolvedValue({}) } },
     tabs: {
+      get: jest.fn().mockResolvedValue({ id: 42, active: true, windowId: 7 }),
+      create: jest.fn().mockResolvedValue({ id: 43 }),
       onActivated: event('activated'), onRemoved: event('removed'), onUpdated: event('updated'),
       query: jest.fn().mockResolvedValue([{ id: 42, windowId: 7, url: 'https://example.com' }]),
       captureVisibleTab: jest.fn().mockResolvedValue(pngData),
@@ -77,22 +90,30 @@ function createWorker({ width = 1200, height = 800, pngData = 'data:image/png;ba
   class FileReader {
     readAsDataURL() { this.result = pngData; setTimeout(() => this.onload(), 0); }
   }
-  vm.runInNewContext(source, {
-    chrome, OffscreenCanvas, FileReader, Blob, Date, console, setTimeout, clearTimeout,
+  const captureStore = { put: jest.fn().mockResolvedValue('capture-1'), purge: jest.fn().mockResolvedValue(undefined) };
+  const sandbox = {
+    importScripts: jest.fn(), captureStore, URL,
     crypto: { randomUUID: () => 'job-' + ++jobCounter },
+    chrome, OffscreenCanvas, FileReader, Blob, Date, console, setTimeout, clearTimeout,
     fetch: jest.fn().mockResolvedValue({ blob: async () => new Blob(['png']) }),
     createImageBitmap: jest.fn().mockResolvedValue(bitmap)
-  });
+  };
+  vm.runInNewContext(source, sandbox);
+  // Paneldeki küçük kopya, çıktının tuval beklentilerini etkilemesin.
+  const { createPreview } = sandbox;
+  sandbox.createPreview = jest.fn().mockResolvedValue('data:image/jpeg;base64,preview');
   async function dispatch(message, sender) {
     let response;
-    const fromPopup = ['captureFullPage', 'captureArea', 'stopCapture', 'getCaptureState'].includes(message?.action);
-    const source = sender ?? (fromPopup ? popupSender : contentSender);
-    const payload = fromPopup ? message : { jobId, ...message };
-    listener(payload, source, value => { response = value; });
+    const fromPopup = ['captureFullPage', 'captureVisible', 'captureArea', 'stopCapture', 'getCaptureState'].includes(message?.action);
+    listener(fromPopup ? message : { jobId, ...message }, sender ?? (fromPopup ? popupSender : contentSender), value => { response = value; });
     await jest.advanceTimersByTimeAsync(5000);
     return response;
   }
-  return { chrome, ports, bitmap, OffscreenCanvas, context, dispatch, callbacks, popupSender, contentSender, getJobId: () => jobId };
+  async function press(command) {
+    runCommand(command);
+    await jest.advanceTimersByTimeAsync(5000);
+  }
+  return { chrome, ports, bitmap, OffscreenCanvas, context, captureStore, createPreview, dispatch, press, callbacks, popupSender, contentSender, getJobId: () => jobId };
 }
 
 const viewport = (overrides = {}) => ({

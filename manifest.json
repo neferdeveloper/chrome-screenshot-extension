@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "description": "__MSG_extDescription__",
-  "version": "1.8.0",
+  "version": "2.0.0",
   "default_locale": "tr",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "downloads", "scripting", "storage", "offscreen"],
@@ -13,6 +13,20 @@
       "32": "icons/icon32.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
+    }
+  },
+  "commands": {
+    "capture-full": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "__MSG_commandFull__"
+    },
+    "capture-visible": {
+      "suggested_key": { "default": "Alt+Shift+G" },
+      "description": "__MSG_commandVisible__"
+    },
+    "capture-area": {
+      "suggested_key": { "default": "Alt+Shift+E" },
+      "description": "__MSG_commandArea__"
     }
   },
   "background": {

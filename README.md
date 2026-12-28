@@ -1,35 +1,38 @@
-# Ekran Görüntüsü Aracı (Chrome Uzantısı)
+# Ekran Görüntüsü Aracı
 
-![Ekran Görüntüsü Aracı: uzantı paneli](docs/kapak.webp)
+Tam sayfa, görünen alan, dikdörtgen alan veya serbest çizimle ekran görüntüsü yakalayan ve düzenleyen Türkçe Chrome uzantısı. PNG, JPG ve PDF birlikte seçilebilir; tam sayfa parçaları ZIP olarak saklanabilir.
 
-Tam sayfa, dikdörtgen alan veya serbest çizimle ekran görüntüsü yakalayan Türkçe Chrome uzantısı.
-PNG ve PDF birlikte seçilebilir; tam sayfa parçaları ZIP olarak saklanabilir.
-Tüm işlemler tarayıcıda yerel olarak yapılır; hiçbir veri hiçbir sunucuya gönderilmez.
+## Panel
 
-## Özellikler
+Panel açılınca bulunduğun sayfanın görüntüsü kesim matına yerleşir. Komutların üzerinde gezinirken sarı çerçeve çıktıya girecek bölümü, alttaki satır dosyanın piksel ölçüsünü gösterir; tıklayınca yakalama başlar. Tam sayfa yakalanırken şerit gelen ekranlarla dolar. Önizleme yalnızca panelde kullanılır, saklanmaz.
 
-- **Tam sayfa yakalama:** sayfayı kaydırarak parça parça yakalar, yapışkan başlıkları tekrar etmeden birleştirir.
-- **Alan seçimi:** dikdörtgen veya serbest çizim modu.
-- **Çıktı biçimleri:** PNG ve/veya PDF; tam sayfa parçaları ayrı ayrı ZIP içinde.
-- **Yerel kütüphaneler:** jsPDF, JSZip ve Manrope yazı tipi paket içinde gelir; çalışma sırasında
-  harici ağ isteği yapılmaz.
-- **Kısayollar:** panel açıkken `Ctrl+S` tam sayfa yakalar, `Escape` alan seçimini iptal eder.
-- Kısıtlı URL'lerde (Chrome dahili sayfaları, uzantı mağazası) yakalama yapılamaz.
+## Chrome'da çalıştırma
 
-## Kurulum
+Chrome 116 veya üzeri gerekir. `chrome://extensions` sayfasında geliştirici modunu açıp **Paketlenmemiş öğe yükle** ile bu klasörü seçin. Bir web sayfasında uzantının simgesini açın. Kod değişikliklerinden sonra uzantıyı aynı sayfadan yeniden yükleyin.
 
-### Chrome Web Store'dan / sürüm paketinden
+Panel açılmadan da kullanılabilen kısayollar:
 
-Releases bölümündeki `ekran-goruntusu-araci-1.8.0.zip` dosyasını indirip bir klasöre çıkarın:
+| Kısayol | İşlem |
+| --- | --- |
+| `Alt+Shift+S` | Tam sayfayı yakala |
+| `Alt+Shift+G` | Görünen alanı yakala |
+| `Alt+Shift+E` | Bir alan seç |
 
-1. `chrome://extensions` adresini açın.
-2. Sağ üstten **Geliştirici modu**nu açın.
-3. **Paketlenmemiş öğe yükle** ile çıkarılan klasörü seçin.
+Kısayollar panelde kayıtlı ayarları kullanır ve `chrome://extensions/shortcuts` sayfasından değiştirilebilir. Panel kapalıyken ilerleme ve sonuç uzantı simgesinde görünür: yüzde, `✓` veya `!` (ayrıntı için simgenin üzerine gelin ya da paneli açın).
 
-### Kaynaktan
+Panel açıkken `Ctrl+S` sarı satırdaki komutu çalıştırır; komutlar arasında yukarı ve aşağı oklarla gezilir. `Escape` alan seçimini iptal eder. Durdurma düğmesi o ana kadar yakalanan bölümleri kaydeder. Chrome'un dahili sayfalarında ve uzantı mağazasında yakalama desteklenmez.
 
-Chrome 116 veya üzeri gerekir. Depoyu indirip `chrome://extensions` sayfasında aynı adımlarla
-klasörü yükleyin. Kod değişikliğinden sonra uzantıyı aynı sayfadan yenileyin.
+Tam sayfa yakalamada sabit öğeler ilk karede korunur; sonraki karelerde tekrar etmez. Yapışkan header ve bölüm başlıkları sayfanın doğal akışında kaydedilir. İşlem bittiğinde sayfanın özgün konumlandırması geri yüklenir.
+
+Kaydırdıkça uzayan sayfalar yeni sonuna kadar izlenir. Sonsuz akışlarda uzama, başlangıç yüksekliği kadar (en az 10 ekran) sınırlıdır; bir yakalama en fazla 50 ekrandır. Birleşik görüntü, piksel ve bellek sınırlarına göre numaralı parçalara bölünür; toplam iş sınırı aşılırsa elde edilen güvenli kareler kaydedilir. Yakalama sırasında başka sekmeye veya pencereye geçilirse, yanlış sekmenin görüntüsünü kaydetmemek için yakalama iptal edilir.
+
+Web posta ve sohbet gibi sayfanın değil içindeki bir panelin kaydığı sitelerde en büyük kayan panel bulunur ve yalnızca onun içeriği baştan sona kaydedilir; kenar çubukları ve panelin üstünde duran düğmeler çıktıya girmez. Sohbetlerde o an yüklü olan mesajlar kaydedilir. Başka bir siteden gömülen çerçevelerin (iframe) içi kaydırılmaz.
+
+## Düzenleyici
+
+**Düzenleyicide aç** seçiliyken birleştirilmiş görüntü indirilmez, yeni sekmede açılır. Kırpma, ok, çerçeve, kalem, metin, vurgulama, mozaik ve karartma araçları vardır; sonuç panoya kopyalanabilir veya PNG, JPG ya da PDF olarak indirilebilir. Parola gibi gizli bilgiler için mozaik yerine **Karart** kullanın.
+
+Görüntü yalnızca bu cihazda, uzantının IndexedDB alanında tutulur. 24 saati geçen kayıtlar bir sonraki düzenleyici açılışında veya Chrome başlangıcında silinir. En fazla 24 geçici kayıt ve toplam 128 MiB saklanır.
 
 ## Geliştirme
 
@@ -40,25 +43,29 @@ npm test -- --runInBand
 npm run preview
 ```
 
-- `npm run preview` → http://127.0.0.1:4174 adresinde gerçek panel dosyalarını Chrome API
-  simülasyonuyla açan bir önizleme sunar (indirme yapmaz, sekme yakalamaz).
-- `npm run check:popup` → gerçek Chrome açılır penceresini Playwright ile kontrol eder
-  (önce `npx playwright install chromium` gerekir).
-- `npm run vendor` → jsPDF bağımlılığı güncellendiğinde `lib/` kopyasını yeniler.
+Önizleme adresi: http://127.0.0.1:4174. Gerçek panel dosyalarını kullanır; Chrome API'leri açıkça etiketlenmiş bir simülasyondur. Bu önizleme dosya indirmez, sekme yakalamaz. Gerçek kullanım için uzantıyı Chrome'a yükleyin.
 
-Dağıtıma giren dosyalar: `manifest.json`, `_locales/`, `background/`, `content/`, `offscreen/`,
-`popup/`, `icons/`, `fonts/` ve `lib/`. Testler, `tools/` ve `node_modules/` dağıtıma dahil değildir.
+`npm run check:capture` uzantıyı gerçek Chromium'da çalıştırır; tam sayfa, kayan panel, görünen alan, alan seçimi, düzenleyici, sekme değişimi ve çok uzun sayfa çıktılarını piksel düzeyinde denetler. Otomasyon simgeye tıklayamadığı için yalnızca geçici test kopyasına `<all_urls>` izni eklenir; uzantının kendisi bu izni istemez.
 
-## İzinler
+Panelin gerçek Chrome açılır penceresini kontrol etmek için:
 
-Her iznin gerekçesi [PERMISSIONS.md](PERMISSIONS.md) dosyasında açıklanmıştır:
-`activeTab`, `downloads`, `scripting`, `storage`, `offscreen`.
+```sh
+npx playwright install chromium
+npm run check:popup
+```
 
-## Lisans
+Bu kontrol geçici, izole bir Chromium profiline uzantıyı yükler ve `chrome.action.openPopup()` ile açar. Pencere boyutunu zorlamadan genişliği, tek satırlık başlığı, yatay taşmayı ve ekran dışında kalan kontrolleri ölçer. Ekran görüntüsü ve ölçümler proje kökündeki `dist/test-artifacts/popup-real.*` dosyalarına yazılır. Var olan uyumlu Chromium için `PLAYWRIGHT_CHROMIUM_EXECUTABLE` ortam değişkeni kullanılabilir.
 
-MIT — ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
-Üçüncü taraf bileşenler: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+`/tools/fixtures/header-capture.html`, gerçek içerik betiğini 116px yapışkan header, sabit öğe ve aşağıdaki yapışkan bölüm başlığıyla kontrol eder. Bu kontrol sayfası dağıtıma dahil edilmez.
 
-## Dağıtım paketi
+Panelin yazı tipi ve kütüphaneleri yereldir; çalışma sırasında harici yazı tipi isteği yapılmaz. jsPDF ve JSZip lisansları kendi dosyalarının başındadır.
 
-Windows üzerinde `npm ci` ardından `./tools/package.ps1` çalıştırın. Betik, uzantıyı doğrular ve lisans metinleriyle birlikte `dist` altında ZIP oluşturur. Test dosyalarını pakete eklemez.
+jsPDF bağımlılığını güncelledikten sonra `npm run vendor` çalıştırın. `npm run check`, paketlenen kopyanın kurulu sürümle aynı olduğunu da doğrular. Dağıtım için gerekenler `manifest.json`, `_locales`, `background`, `content`, `offscreen`, `popup`, `editor`, `icons`, `fonts` ve `lib` klasörleridir; testler, `tools` ve `node_modules` dağıtıma dahil edilmez.
+
+Test araçlarının eski `argparse`/`sprintf-js` bağımlılık zincirini kaldırmak için yalnızca `@istanbuljs/load-nyc-config` altında `js-yaml` 5.5.0 kullanılır. Bu yükleyicinin kullandığı `.load()` arayüzü ve tüm testler doğrulanmıştır. Bağımlılıklar güncellenirken bu override yeniden değerlendirilmelidir.
+
+## Üçüncü taraf
+
+- National Park yazı tipi: SIL Open Font License, [fonts/OFL.txt](fonts/OFL.txt)
+- Phosphor ikonları: MIT, [icons/PHOSPHOR-LICENSE.txt](icons/PHOSPHOR-LICENSE.txt)
+- jsPDF ve JSZip: `lib/` içinde yerel

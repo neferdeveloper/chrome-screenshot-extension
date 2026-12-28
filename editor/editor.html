@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="preload" href="../fonts/national-park-bold.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="../fonts/national-park-regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="icon" href="../icons/icon32.png">
+  <link rel="stylesheet" href="editor.css?v=2.0.0">
+  <title>Görüntü düzenleyici</title>
+</head>
+<body data-state="loading">
+  <header class="topbar">
+    <img class="mark" src="../icons/mark.png" alt="NFR" width="44" height="26">
+    <h1 class="sr-only">Görüntü düzenleyici</h1>
+    <div class="history">
+      <button id="undo" class="icon-button" title="Geri al (Ctrl+Z)" aria-label="Geri al" disabled><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/></svg></button>
+      <button id="redo" class="icon-button" title="Yinele (Ctrl+Y)" aria-label="Yinele" disabled><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M170.34,130.34,204.69,96H88a48,48,0,0,0,0,96h88a8,8,0,0,1,0,16H88A64,64,0,0,1,88,80H204.69L170.34,45.66a8,8,0,0,1,11.32-11.32l48,48a8,8,0,0,1,0,11.32l-48,48a8,8,0,0,1-11.32-11.32Z"/></svg></button>
+    </div>
+    <div id="options" class="options">
+      <fieldset class="colors" id="colors">
+        <legend class="sr-only">Renk</legend>
+        <label title="Kırmızı"><input type="radio" name="color" value="#e5383b" aria-label="Kırmızı" checked><span style="--swatch:#e5383b"></span></label>
+        <label title="Sarı"><input type="radio" name="color" value="#ffd23f" aria-label="Sarı"><span style="--swatch:#ffd23f"></span></label>
+        <label title="Yeşil"><input type="radio" name="color" value="#2fa866" aria-label="Yeşil"><span style="--swatch:#2fa866"></span></label>
+        <label title="Mavi"><input type="radio" name="color" value="#346be8" aria-label="Mavi"><span style="--swatch:#346be8"></span></label>
+        <label title="Siyah"><input type="radio" name="color" value="#111419" aria-label="Siyah"><span style="--swatch:#111419"></span></label>
+        <label title="Beyaz"><input type="radio" name="color" value="#ffffff" aria-label="Beyaz"><span style="--swatch:#ffffff"></span></label>
+      </fieldset>
+      <fieldset class="weights" id="weights">
+        <legend class="sr-only">Kalınlık</legend>
+        <label title="İnce"><input type="radio" name="thickness" value="0.6" aria-label="İnce"><span style="--dot:4px"></span></label>
+        <label title="Orta"><input type="radio" name="thickness" value="1" aria-label="Orta" checked><span style="--dot:8px"></span></label>
+        <label title="Kalın"><input type="radio" name="thickness" value="1.8" aria-label="Kalın"><span style="--dot:14px"></span></label>
+      </fieldset>
+    </div>
+    <div class="export">
+      <fieldset class="formats" id="format">
+        <legend class="sr-only">Dosya türü</legend>
+        <label><input type="radio" name="format" value="png" checked><span>PNG</span></label>
+        <label><input type="radio" name="format" value="jpeg"><span>JPG</span></label>
+        <label><input type="radio" name="format" value="pdf"><span>PDF</span></label>
+      </fieldset>
+      <button id="download" class="button" title="Seçili türde indir (Ctrl+S)"><span>İndir</span></button>
+      <button id="copy" class="button primary" title="Panoya kopyala (Ctrl+C)"><span>Kopyala</span></button>
+    </div>
+  </header>
+
+  <fieldset class="rail" id="tools">
+    <legend class="sr-only">Araç</legend>
+    <span id="toolMarker" class="tool-marker" aria-hidden="true"></span>
+    <label class="tool" title="Kırp"><input type="radio" name="tool" value="crop"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M240,192a8,8,0,0,1-8,8H200v32a8,8,0,0,1-16,0V200H64a8,8,0,0,1-8-8V72H24a8,8,0,0,1,0-16H56V24a8,8,0,0,1,16,0V184H232A8,8,0,0,1,240,192ZM96,72h88v88a8,8,0,0,0,16,0V64a8,8,0,0,0-8-8H96a8,8,0,0,0,0,16Z"/></svg><span>Kırp</span></label>
+    <label class="tool" title="Ok çiz"><input type="radio" name="tool" value="arrow" checked><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M200,64V168a8,8,0,0,1-16,0V83.31L69.66,197.66a8,8,0,0,1-11.32-11.32L172.69,72H88a8,8,0,0,1,0-16H192A8,8,0,0,1,200,64Z"/></svg><span>Ok</span></label>
+    <label class="tool" title="Çerçeve çiz"><input type="radio" name="tool" value="frame"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200Z"/></svg><span>Çerçeve</span></label>
+    <label class="tool" title="Serbest çiz"><input type="radio" name="tool" value="pen"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg><span>Kalem</span></label>
+    <label class="tool" title="Metin ekle"><input type="radio" name="tool" value="text"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M208,56V88a8,8,0,0,1-16,0V64H136V192h24a8,8,0,0,1,0,16H96a8,8,0,0,1,0-16h24V64H64V88a8,8,0,0,1-16,0V56a8,8,0,0,1,8-8H200A8,8,0,0,1,208,56Z"/></svg><span>Metin</span></label>
+    <label class="tool" title="Fosforlu kalemle vurgula"><input type="radio" name="tool" value="highlight"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M253.66,106.34a8,8,0,0,0-11.32,0L192,156.69,107.31,72l50.35-50.34a8,8,0,1,0-11.32-11.32L96,60.69A16,16,0,0,0,93.18,79.5L72,100.69a16,16,0,0,0,0,22.62L76.69,128,18.34,186.34a8,8,0,0,0,3.13,13.25l72,24A7.88,7.88,0,0,0,96,224a8,8,0,0,0,5.66-2.34L136,187.31l4.69,4.69a16,16,0,0,0,22.62,0l21.19-21.18A16,16,0,0,0,203.31,168l50.35-50.34A8,8,0,0,0,253.66,106.34ZM93.84,206.85l-55-18.35L88,139.31,124.69,176ZM152,180.69,83.31,112,104,91.31,172.69,160Z"/></svg><span>Vurgula</span></label>
+    <label class="tool" title="Alanı mozaikle. Parola gibi gizli bilgiler için Karart daha güvenlidir"><input type="radio" name="tool" value="mosaic"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm-12.69,88L136,60.69V48h12.69L208,107.32V120ZM136,83.31,172.69,120H136Zm72,1.38L171.31,48H208ZM120,48v72H48V48ZM107.31,208,48,148.69V136H60.69L120,195.31V208ZM120,172.69,83.31,136H120Zm-72-1.38L84.69,208H48ZM208,208H136V136h72v72Z"/></svg><span>Mozaik</span></label>
+    <label class="tool" title="Alanı tamamen kapat. Gizli bilgiler için en güvenli seçenek"><input type="radio" name="tool" value="fill"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M232,56V200a16,16,0,0,1-16,16H40a16,16,0,0,1-16-16V56A16,16,0,0,1,40,40H216A16,16,0,0,1,232,56Z"/></svg><span>Karart</span></label>
+  </fieldset>
+
+  <main class="stage" id="stage">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <div id="scroller" class="scroller" tabindex="0" aria-label="Görüntü"><div id="sheet" class="sheet"></div></div>
+    <div id="notice" class="notice" hidden><h2>Görüntü bulunamadı</h2><p>Yakalanan görüntüler 24 saat saklanır. Sayfayı yeniden yakalayarak devam edebilirsin.</p></div>
+  </main>
+
+  <footer class="footer">
+    <span id="dimensions"></span>
+    <span id="status" role="status" aria-live="polite">Görüntü açılıyor</span>
+    <div class="zoom">
+      <button id="zoomOut" class="icon-button" title="Uzaklaştır" aria-label="Uzaklaştır"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></button>
+      <button id="zoomFit" title="Genişliğe sığdır"><output id="zoomValue">%100</output></button>
+      <button id="zoomIn" class="icon-button" title="Yakınlaştır" aria-label="Yakınlaştır"><svg viewBox="0 0 256 256" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg></button>
+    </div>
+  </footer>
+  <script src="../lib/jspdf.umd.min.js"></script>
+  <script src="../utils/capture-store.js?v=2.0.0"></script>
+  <script src="../utils/ruler.js?v=2.0.0"></script>
+  <script src="drawing.js?v=2.0.0"></script>
+  <script src="editor.js?v=2.0.0"></script>
+</body>
+</html>
