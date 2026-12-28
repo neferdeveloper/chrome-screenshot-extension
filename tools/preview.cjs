@@ -52,14 +52,22 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 `;
 
-http.createServer((request, response) => {
+const allowedFiles = new Set(['/popup/popup.html', '/popup/popup.js', '/popup/popup.css', '/icons/logo.png', '/fonts/manrope.ttf']);
+function previewFile(pathname) {
+  if (pathname === '/') pathname = '/popup/popup.html';
+  if (!allowedFiles.has(pathname)) return null;
+  return path.join(root, pathname.slice(1));
+}
+
+if (require.main === module) http.createServer((request, response) => {
+  if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405); return response.end(); }
   const url = new URL(request.url, 'http://localhost');
   if (url.pathname === '/__preview.js') {
     response.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
     return response.end(simulation);
   }
-  const file = path.resolve(root, `.${decodeURIComponent(url.pathname === '/' ? '/popup/popup.html' : url.pathname)}`);
-  if (!file.startsWith(`${root}${path.sep}`)) { response.writeHead(403); return response.end(); }
+  const file = previewFile(url.pathname);
+  if (!file) { response.writeHead(404); return response.end('Not found'); }
   fs.readFile(file, (error, buffer) => {
     if (error) { response.writeHead(404); return response.end('Not found'); }
     let content = buffer;
@@ -68,3 +76,5 @@ http.createServer((request, response) => {
     response.end(content);
   });
 }).listen(4174, '127.0.0.1', () => console.log('Preview (simulated Chrome API): http://127.0.0.1:4174'));
+
+module.exports = { previewFile };

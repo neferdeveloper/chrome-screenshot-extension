@@ -27,7 +27,7 @@ test('tall PDFs split into bounded pages without decoding the full image again',
   await worker.dispatch(viewport({ totalHeight: 18000, viewportHeight: 18000 }));
   const pages = worker.ports.find(port => port.request.action === 'createMultiPagePdf').request.pages;
   expect(pages.map(page => page.height)).toEqual([11000, 7000]);
-  expect(worker.bitmap.close).toHaveBeenCalledTimes(1);
+  expect(worker.bitmap.close).toHaveBeenCalledTimes(2);
   expect(worker.chrome.downloads.download).toHaveBeenCalledWith(expect.objectContaining({ filename: expect.stringMatching(/\.pdf$/) }));
 });
 

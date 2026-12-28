@@ -6,7 +6,8 @@ beforeEach(() => {
   document.body.innerHTML = '';
   delete window.__ssExtLoaded;
   global.chrome = { runtime: {
-    onMessage: { addListener: jest.fn(listener => { receive = listener; }) },
+    id: 'test-extension',
+    onMessage: { addListener: jest.fn(listener => { receive = message => listener({ jobId: 'test-job', ...message }, { id: 'test-extension' }); }) },
     sendMessage: jest.fn().mockResolvedValue(undefined)
   } };
   Object.defineProperty(document.documentElement, 'scrollHeight', { value: 3000, configurable: true });
@@ -118,14 +119,14 @@ test('Escape during a drag removes document listeners and cancels selection', ()
   document.dispatchEvent(new MouseEvent('mouseup', { clientX: 100, clientY: 100 }));
   jest.advanceTimersByTime(150);
   expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
-  expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ action: 'selectionCancelled' });
+  expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ action: 'selectionCancelled', jobId: 'test-job' });
 });
 
 test('an undersized selection cancels instead of leaving the worker busy', () => {
   receive({ action: 'startSelection', mode: 'rectangle' });
   document.getElementById('__ss-overlay').dispatchEvent(new MouseEvent('mousedown', { clientX: 10, clientY: 10 }));
   document.dispatchEvent(new MouseEvent('mouseup', { clientX: 11, clientY: 11 }));
-  expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ action: 'selectionCancelled' });
+  expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ action: 'selectionCancelled', jobId: 'test-job' });
 });
 
 test('freeform selection creates a drawable canvas', () => {

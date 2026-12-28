@@ -9,7 +9,7 @@ test('area capture preserves pixel bounds across device pixel ratios and formats
     fc.record({ x: fc.integer({ min: 0, max: 100 }), y: fc.integer({ min: 0, max: 100 }), width: fc.integer({ min: 5, max: 800 }), height: fc.integer({ min: 5, max: 600 }) }),
     fc.constantFrom(1, 1.25, 2), fc.constantFrom(['png'], ['pdf'], ['png', 'pdf']),
     async (bounds, dpr, formats) => {
-      const worker = createWorker();
+      const worker = createWorker({ width: 2400, height: 1600 });
       await worker.dispatch({ action: 'captureArea', mode: 'rectangle', formats });
       await worker.dispatch({ action: 'areaSelected', bounds, devicePixelRatio: dpr });
       expect(worker.OffscreenCanvas).toHaveBeenCalledWith(Math.round(bounds.width * dpr), Math.round(bounds.height * dpr));
@@ -27,7 +27,7 @@ test('overlapping final viewport produces the exact page height', async () => {
   await worker.dispatch(viewport({ totalHeight: 1300, scrollY: 500, captureIndex: 1 }));
   expect(worker.OffscreenCanvas).toHaveBeenCalledWith(1200, 1300);
   expect(worker.context.drawImage).toHaveBeenLastCalledWith(worker.bitmap, 0, 300, 1200, 500, 0, 800, 1200, 500);
-  expect(worker.bitmap.close).toHaveBeenCalledTimes(2);
+  expect(worker.bitmap.close).toHaveBeenCalledTimes(4);
 });
 
 test('a short final scroll cannot overwrite the header pixels in the first frame', async () => {

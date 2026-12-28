@@ -6,9 +6,17 @@ const source = fs.readFileSync(path.join(__dirname, 'service_worker.js'), 'utf8'
 function createWorker({ width = 1200, height = 800, pngData = 'data:image/png;base64,dGVzdA==', resultData } = {}) {
   let listener;
   const ports = [];
+  const callbacks = {};
+  const event = name => ({ addListener: callback => { callbacks[name] = callback; } });
+  const popupSender = { id: 'test-extension', url: 'chrome-extension://test-extension/popup/popup.html' };
+  const contentSender = { id: 'test-extension', frameId: 0, tab: { id: 42, windowId: 7 }, documentId: 'document' };
+  let jobCounter = 0;
+  let jobId;
+
   const context = { drawImage: jest.fn(), beginPath: jest.fn(), moveTo: jest.fn(), lineTo: jest.fn(), closePath: jest.fn(), clip: jest.fn(), save: jest.fn(), restore: jest.fn(), fillRect: jest.fn() };
   const chrome = {
     runtime: {
+      id: 'test-extension', getURL: file => 'chrome-extension://test-extension/' + file,
       onMessage: { addListener: handler => { listener = handler; } },
       sendMessage: jest.fn().mockResolvedValue(undefined),
       connect: jest.fn(({ name }) => {
@@ -47,11 +55,16 @@ function createWorker({ width = 1200, height = 800, pngData = 'data:image/png;ba
       })
     },
     tabs: {
-      query: jest.fn().mockResolvedValue([{ id: 42, url: 'https://example.com' }]),
+      onActivated: event('activated'), onRemoved: event('removed'), onUpdated: event('updated'),
+      query: jest.fn().mockResolvedValue([{ id: 42, windowId: 7, url: 'https://example.com' }]),
       captureVisibleTab: jest.fn().mockResolvedValue(pngData),
-      sendMessage: jest.fn().mockResolvedValue(undefined)
+      sendMessage: jest.fn().mockImplementation((_, message) => {
+        if (message.action === 'startScroll' || message.action === 'startSelection') jobId = message.jobId;
+        return Promise.resolve();
+      })
     },
-    scripting: { executeScript: jest.fn().mockResolvedValue([]) },
+    windows: { get: jest.fn().mockResolvedValue({ focused: true }), onFocusChanged: event('focusChanged') },
+    scripting: { executeScript: jest.fn().mockResolvedValue([{ documentId: 'document' }]) },
     downloads: { download: jest.fn().mockResolvedValue(1) },
     offscreen: { hasDocument: jest.fn().mockResolvedValue(false), createDocument: jest.fn().mockResolvedValue(undefined) }
   };
@@ -66,16 +79,20 @@ function createWorker({ width = 1200, height = 800, pngData = 'data:image/png;ba
   }
   vm.runInNewContext(source, {
     chrome, OffscreenCanvas, FileReader, Blob, Date, console, setTimeout, clearTimeout,
+    crypto: { randomUUID: () => 'job-' + ++jobCounter },
     fetch: jest.fn().mockResolvedValue({ blob: async () => new Blob(['png']) }),
     createImageBitmap: jest.fn().mockResolvedValue(bitmap)
   });
-  async function dispatch(message, sender = { tab: { id: 42 } }) {
+  async function dispatch(message, sender) {
     let response;
-    listener(message, sender, value => { response = value; });
+    const fromPopup = ['captureFullPage', 'captureArea', 'stopCapture', 'getCaptureState'].includes(message?.action);
+    const source = sender ?? (fromPopup ? popupSender : contentSender);
+    const payload = fromPopup ? message : { jobId, ...message };
+    listener(payload, source, value => { response = value; });
     await jest.advanceTimersByTimeAsync(5000);
     return response;
   }
-  return { chrome, ports, bitmap, OffscreenCanvas, context, dispatch };
+  return { chrome, ports, bitmap, OffscreenCanvas, context, dispatch, callbacks, popupSender, contentSender, getJobId: () => jobId };
 }
 
 const viewport = (overrides = {}) => ({

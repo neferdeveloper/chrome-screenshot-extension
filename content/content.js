@@ -12,8 +12,14 @@ window.__ssExtLoaded = true;
     MAX_CAPTURES: 50,
     WARN_THRESHOLD: 30,
     SCROLL_DELAY: 400,
-    FREEZE_DELAY: 600
+    FREEZE_DELAY: 600,
+    MAX_PATH_POINTS: 8192
   };
+
+  let jobId = null;
+  function sendCapture(message, expected = jobId) {
+    if (expected && jobId === expected) chrome.runtime.sendMessage({ ...message, jobId: expected }).catch(() => {});
+  }
 
   var scrollState = {
     isCapturing: false,
@@ -114,7 +120,9 @@ window.__ssExtLoaded = true;
     window.scrollTo(0, 0);
 
     // İlk yakalama — sayfa stabilize olsun
+    const expected = jobId;
     setTimeout(function() {
+      if (expected !== jobId) return;
       requestCapture(scrollState.totalHeight <= scrollState.viewportHeight);
     }, CONFIG.FREEZE_DELAY);
   }
@@ -123,10 +131,11 @@ window.__ssExtLoaded = true;
     if (!scrollState.isCapturing) return;
     scanAndMark();
     updateCaptureStyles();
+    const expected = jobId;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (!scrollState.isCapturing) return;
+      if (expected !== jobId || !scrollState.isCapturing) return;
       const numCaptures = Math.ceil(scrollState.totalHeight / scrollState.viewportHeight);
-      chrome.runtime.sendMessage({
+      sendCapture({
         action: 'captureViewport',
         scrollY: Math.round(window.scrollY),
         totalHeight: scrollState.totalHeight,
@@ -143,11 +152,11 @@ window.__ssExtLoaded = true;
   function scrollToNext() {
     if (!scrollState.isCapturing) return;
     scrollState.captureIndex++;
-    
+
     // MAX CAPTURE LIMIT CHECK
     if (scrollState.captureIndex >= CONFIG.MAX_CAPTURES) {
       console.warn('[Screenshot] Max capture limit reached:', CONFIG.MAX_CAPTURES);
-      chrome.runtime.sendMessage({
+      sendCapture({
         action: 'maxCapturesReached',
         captureIndex: scrollState.captureIndex
       });
@@ -155,27 +164,28 @@ window.__ssExtLoaded = true;
       requestCapture(true);
       return;
     }
-    
+
     // WARNING THRESHOLD CHECK
     if (scrollState.captureIndex === CONFIG.WARN_THRESHOLD) {
       console.warn('[Screenshot] Warning threshold reached:', CONFIG.WARN_THRESHOLD);
-      chrome.runtime.sendMessage({
+      sendCapture({
         action: 'captureWarning',
         captureIndex: scrollState.captureIndex,
         totalHeight: scrollState.totalHeight,
         estimatedTotal: Math.ceil(scrollState.totalHeight / scrollState.viewportHeight)
       });
     }
-    
+
     scrollState.currentScrollY += scrollState.viewportHeight;
     var maxScroll = scrollState.totalHeight - scrollState.viewportHeight;
+    const expected = jobId;
 
     if (scrollState.currentScrollY >= maxScroll) {
       window.scrollTo(0, maxScroll);
-      setTimeout(function() { requestCapture(true); }, CONFIG.SCROLL_DELAY);
+      setTimeout(function() { if (expected === jobId) requestCapture(true); }, CONFIG.SCROLL_DELAY);
     } else {
       window.scrollTo(0, scrollState.currentScrollY);
-      setTimeout(function() { requestCapture(false); }, CONFIG.SCROLL_DELAY);
+      setTimeout(function() { if (expected === jobId) requestCapture(false); }, CONFIG.SCROLL_DELAY);
     }
   }
 
@@ -228,7 +238,7 @@ window.__ssExtLoaded = true;
     document.removeEventListener('keydown', onEsc);
   }
 
-  function onEsc(e) { if (e.key === 'Escape') { removeSelection(); chrome.runtime.sendMessage({ action: 'selectionCancelled' }); } }
+  function onEsc(e) { if (e.key === 'Escape') { removeSelection(); sendCapture({ action: 'selectionCancelled' }); } }
 
   function onRectDown(e) {
     selActive = true; selStartX = e.clientX; selStartY = e.clientY;
@@ -245,31 +255,45 @@ window.__ssExtLoaded = true;
     selActive = false; document.removeEventListener('mousemove', onRectMove); document.removeEventListener('mouseup', onRectUp);
     var x=Math.min(e.clientX,selStartX), y=Math.min(e.clientY,selStartY), w=Math.abs(e.clientX-selStartX), h=Math.abs(e.clientY-selStartY);
     removeSelection();
-    if (w<5||h<5) { chrome.runtime.sendMessage({ action: 'selectionCancelled' }); return; }
-    setTimeout(function() { chrome.runtime.sendMessage({ action:'areaSelected', bounds:{x:x,y:y,width:w,height:h}, path:null, devicePixelRatio:window.devicePixelRatio||1 }); }, 150);
+    if (w<5||h<5) { sendCapture({ action: 'selectionCancelled' }); return; }
+    const expected = jobId;
+    setTimeout(function() { if (jobId !== expected) return; sendCapture({ action:'areaSelected', bounds:{x:x,y:y,width:w,height:h}, path:null, devicePixelRatio:window.devicePixelRatio||1 }); }, 150);
   }
 
   function onFreeDown(e) {
     selActive = true; selPath = [{x:e.clientX,y:e.clientY}]; selCtx.beginPath(); selCtx.moveTo(e.clientX,e.clientY);
     document.addEventListener('mousemove', onFreeMove); document.addEventListener('mouseup', onFreeUp);
   }
-  function onFreeMove(e) { if (!selActive) return; selPath.push({x:e.clientX,y:e.clientY}); selCtx.lineTo(e.clientX,e.clientY); selCtx.stroke(); }
+  function onFreeMove(e) { if (!selActive || selPath.length >= CONFIG.MAX_PATH_POINTS) return; selPath.push({x:e.clientX,y:e.clientY}); selCtx.lineTo(e.clientX,e.clientY); selCtx.stroke(); }
   function onFreeUp() {
     selActive = false; document.removeEventListener('mousemove', onFreeMove); document.removeEventListener('mouseup', onFreeUp);
-    var p = selPath.slice(); if (p.length<3) { removeSelection(); chrome.runtime.sendMessage({ action: 'selectionCancelled' }); return; }
+    var p = selPath.slice(); if (p.length<3) { removeSelection(); sendCapture({ action: 'selectionCancelled' }); return; }
     var xs=p.map(function(v){return v.x}), ys=p.map(function(v){return v.y});
     var b = { x:Math.min.apply(null,xs), y:Math.min.apply(null,ys), width:Math.max.apply(null,xs)-Math.min.apply(null,xs), height:Math.max.apply(null,ys)-Math.min.apply(null,ys) };
     removeSelection();
-    if (b.width<5||b.height<5) { chrome.runtime.sendMessage({ action: 'selectionCancelled' }); return; }
-    setTimeout(function() { chrome.runtime.sendMessage({ action:'areaSelected', bounds:b, path:p, devicePixelRatio:window.devicePixelRatio||1 }); }, 150);
+    if (b.width<5||b.height<5) { sendCapture({ action: 'selectionCancelled' }); return; }
+    const expected = jobId;
+    setTimeout(function() { if (jobId !== expected) return; sendCapture({ action:'areaSelected', bounds:b, path:p, devicePixelRatio:window.devicePixelRatio||1 }); }, 150);
   }
 
   // ========== MESAJ DİNLEYİCİ ==========
-  chrome.runtime.onMessage.addListener(function(msg) {
-    if (msg.action === 'startScroll') startScrollCapture();
-    else if (msg.action === 'scrollNext') scrollToNext();
-    else if (msg.action === 'restoreScroll') restoreScroll();
-    else if (msg.action === 'startSelection') startSelection(msg.mode);
+  chrome.runtime.onMessage.addListener(function(msg, sender) {
+    if (sender?.id !== chrome.runtime.id || sender.tab || !msg || typeof msg.jobId !== 'string') return;
+    if (msg.action === 'startScroll' || msg.action === 'startSelection') {
+      if (scrollState.isCapturing) restoreScroll();
+      removeSelection();
+      jobId = msg.jobId;
+      if (msg.action === 'startScroll') startScrollCapture();
+      else startSelection(msg.mode);
+      return;
+    }
+    if (jobId !== msg.jobId) return;
+    if (msg.action === 'scrollNext') scrollToNext();
+    else if (msg.action === 'restoreScroll' || msg.action === 'cancelCapture') {
+      if (scrollState.isCapturing) restoreScroll();
+      removeSelection();
+      jobId = null;
+    }
   });
 
 })();

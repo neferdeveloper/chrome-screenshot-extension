@@ -7,13 +7,13 @@ test('full-page startup acknowledges injection and returns live capture state', 
   const worker = createWorker();
   expect(await worker.dispatch({ action: 'captureFullPage' })).toEqual({ success: true });
   expect(worker.chrome.scripting.executeScript).toHaveBeenCalledWith({ target: { tabId: 42 }, files: ['content/content.js'] });
-  expect(worker.chrome.tabs.sendMessage).toHaveBeenCalledWith(42, { action: 'startScroll' });
+  expect(worker.chrome.tabs.sendMessage).toHaveBeenCalledWith(42, expect.objectContaining({ action: 'startScroll' }), { documentId: 'document' });
   expect(await worker.dispatch({ action: 'getCaptureState' })).toMatchObject({ action: 'captureProgress', status: 'capturing' });
 });
 
 test.each(['chrome://settings', 'chrome-extension://test/popup.html', 'https://chromewebstore.google.com/detail/example'])('restricted URL %s never injects code', async url => {
   const worker = createWorker();
-  worker.chrome.tabs.query.mockResolvedValue([{ id: 42, url }]);
+  worker.chrome.tabs.query.mockResolvedValue([{ id: 42, windowId: 7, url }]);
   expect(await worker.dispatch({ action: 'captureArea', mode: 'rectangle' })).toMatchObject({ success: false });
   expect(worker.chrome.scripting.executeScript).not.toHaveBeenCalled();
 });
@@ -38,7 +38,7 @@ test('one-viewport PNG goes directly to downloads without creating an offscreen 
   await worker.dispatch(viewport());
   expect(worker.chrome.downloads.download).toHaveBeenCalledWith({ url: expect.stringContaining('data:image/png'), filename: expect.stringMatching(/^screenshot_.*\.png$/) });
   expect(worker.chrome.offscreen.createDocument).not.toHaveBeenCalled();
-  expect(worker.bitmap.close).toHaveBeenCalledTimes(1);
+  expect(worker.bitmap.close).toHaveBeenCalledTimes(2);
   expect(await worker.dispatch({ action: 'getCaptureState' })).toMatchObject({ action: 'captureComplete', success: true });
 });
 
@@ -46,7 +46,7 @@ test('stopping before the first frame restores the page and reports cancellation
   const worker = createWorker();
   await worker.dispatch({ action: 'captureFullPage' });
   await worker.dispatch({ action: 'stopCapture' });
-  expect(worker.chrome.tabs.sendMessage).toHaveBeenCalledWith(42, { action: 'restoreScroll' });
+  expect(worker.chrome.tabs.sendMessage).toHaveBeenCalledWith(42, expect.objectContaining({ action: 'restoreScroll' }), { documentId: 'document' });
   expect(await worker.dispatch({ action: 'getCaptureState' })).toMatchObject({ action: 'captureError' });
 });
 
@@ -102,7 +102,7 @@ test.each([false, true])('timeout restores the page after partial save; renderin
   worker.chrome.tabs.sendMessage.mockClear();
   if (shouldFail) worker.context.drawImage.mockImplementationOnce(() => { throw new Error('Canvas allocation failed'); });
   await jest.advanceTimersByTimeAsync(120000);
-  expect(worker.chrome.tabs.sendMessage).toHaveBeenCalledWith(42, { action: 'restoreScroll' });
+  expect(worker.chrome.tabs.sendMessage).toHaveBeenCalledWith(42, expect.objectContaining({ action: 'restoreScroll' }), { documentId: 'document' });
   expect(await worker.dispatch({ action: 'captureFullPage' })).toEqual({ success: true });
 });
 

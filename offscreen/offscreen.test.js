@@ -12,8 +12,8 @@ let connect;
 
 beforeEach(() => {
   offscreen = vm.createContext({
-    jspdf, JSZip, FileReader, Blob, window, console,
-    chrome: { runtime: { onConnect: { addListener: callback => { connect = callback; } } } }
+    jspdf, JSZip, FileReader, Blob, window, console, setTimeout, clearTimeout,
+    chrome: { runtime: { id: 'test-extension', getURL: file => 'chrome-extension://test-extension/' + file, onConnect: { addListener: callback => { connect = callback; } } } }
   });
   vm.runInContext(source, offscreen);
 });
@@ -51,6 +51,8 @@ test('offscreen reconstructs a chunked request and bounds every reply', async ()
   const reply = [];
   const port = {
     name: 'exportData',
+    sender: { id: 'test-extension', url: 'chrome-extension://test-extension/background/service_worker.js' },
+    disconnect: jest.fn(),
     onMessage: { addListener: callback => { receive = callback; } },
     onDisconnect: { addListener: jest.fn() },
     postMessage: message => {
@@ -70,4 +72,28 @@ test('offscreen reconstructs a chunked request and bounds every reply', async ()
   expect(offscreen.createZip.mock.calls[0][0][0].data).toBe(png);
   expect(reply.slice(1).every(message => message.data.length <= 1024 * 1024)).toBe(true);
   expect(reply.slice(1).map(message => message.data).join('')).toHaveLength(3 * 1024 * 1024 + 'data:application/zip;base64,'.length);
+});
+
+test('offscreen rejects content-script and oversized transfer senders', () => {
+  let receive;
+  const port = {
+    name: 'exportData',
+    sender: { id: 'test-extension', url: 'https://example.com/', tab: { id: 1 } },
+    disconnect: jest.fn(), postMessage: jest.fn(),
+    onMessage: { addListener: callback => { receive = callback; } },
+    onDisconnect: { addListener: jest.fn() }
+  };
+  connect(port);
+  expect(receive).toBeUndefined();
+  port.sender = { id: 'test-extension', url: 'chrome-extension://test-extension/background/service_worker.js' };
+  connect(port);
+  receive({ action: 'requestStart', totalChunks: 2147483647 });
+  expect(port.postMessage).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+  expect(port.disconnect).toHaveBeenCalledTimes(1);
+});
+
+test('offscreen schema rejects executable names and path traversal', () => {
+  for (const name of ['../file.png', 'z.exe', 'a/b.pdf']) {
+    expect(() => offscreen.processExport({ action: 'createZip', files: [{ name, data: png }] })).toThrow();
+  }
 });

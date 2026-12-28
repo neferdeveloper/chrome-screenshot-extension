@@ -6,6 +6,13 @@
 // Configuration constants
 const CONFIG = {
   MAX_CAPTURES: 50,
+  MAX_DIMENSION: 32767,
+  MAX_FRAME_PIXELS: 24_000_000,
+  MAX_CANVAS_PIXELS: 48_000_000,
+  MAX_TOTAL_PIXELS: 96_000_000,
+  MAX_FRAME_CHARS: 24 * 1024 * 1024,
+  MAX_TOTAL_CHARS: 96 * 1024 * 1024,
+  MAX_PATH_POINTS: 8192,
   WARN_THRESHOLD: 30,
   CAPTURE_TIMEOUT: 120000,    // 2 minutes
   MIN_CAPTURE_INTERVAL: 1050,
@@ -16,12 +23,17 @@ const CONFIG = {
     TIMEOUT_ERROR: 'Zaman aşımı - Şimdiye kadar yakalananlar kaydediliyor',
     MAX_CAPTURES_REACHED: 'Maksimum yakalama limitine ulaşıldı',
     CAPTURE_STOPPED: 'Yakalama durduruldu',
+    LIMIT: 'G\u00f6r\u00fcnt\u00fc boyutu veya bellek s\u0131n\u0131r\u0131 a\u015f\u0131ld\u0131.',
+    TAB_CHANGED: 'Yakalama iptal edildi: sekme veya pencere de\u011fi\u015fti.',
+    INVALID: 'Ge\u00e7ersiz yakalama iste\u011fi.',
     PARTIAL_SAVE: 'Kısmi sonuç kaydediliyor...'
   }
 };
 
 // ========== YAKALAMA DURUMU ==========
-let captureState = {
+let captureState = newState();
+
+function newState() { return {
   isCapturing: false,
   settling: false,
   kind: null,
@@ -33,32 +45,124 @@ let captureState = {
   downloadMerged: true,
   downloadIndividual: false,
   tabId: null,
+  windowId: null,
+  jobId: null,
+  documentId: null,
+  invalidated: false,
+  framePending: false,
+  totalPixels: 0,
+  totalChars: 0,
   dpr: 1
-};
+}; }
 
-function resetState() {
-  captureState = {
-    isCapturing: false,
-    settling: false,
-    kind: null,
-    captures: [],
-    totalHeight: 0,
-    viewportHeight: 0,
-    viewportWidth: 0,
-    formats: ['png'],
-    downloadMerged: true,
-    downloadIndividual: false,
-    tabId: null,
-    dpr: 1
-  };
+function resetState() { captureState = newState(); }
+
+function finite(n, min, max) {
+  return typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 }
+
+function pixelBudget(width, height, budget = CONFIG.MAX_CANVAS_PIXELS) {
+  return Number.isInteger(width) && Number.isInteger(height) &&
+    finite(width, 1, CONFIG.MAX_DIMENSION) && finite(height, 1, CONFIG.MAX_DIMENSION) &&
+    width * height <= budget;
+}
+
+function isPopup(sender) {
+  return sender?.id === chrome.runtime.id && !sender.tab &&
+    sender.url === chrome.runtime.getURL('popup/popup.html');
+}
+
+function isCaptureSender(sender, msg, state) {
+  return sender?.id === chrome.runtime.id && sender.frameId === 0 &&
+    sender.tab?.id === state.tabId && sender.tab.windowId === state.windowId &&
+    (!state.documentId || sender.documentId === state.documentId) && msg.jobId === state.jobId;
+}
+
+function validStart(msg) {
+  return (msg.formats === undefined || (Array.isArray(msg.formats) && msg.formats.length >= 1 &&
+    msg.formats.length <= 2 && new Set(msg.formats).size === msg.formats.length &&
+    msg.formats.every(f => f === 'png' || f === 'pdf'))) &&
+    (msg.downloadMerged === undefined || typeof msg.downloadMerged === 'boolean') &&
+    (msg.downloadIndividual === undefined || typeof msg.downloadIndividual === 'boolean') &&
+    (msg.action !== 'captureArea' || msg.mode === undefined || ['rectangle', 'freeform'].includes(msg.mode)) &&
+    (msg.downloadMerged !== false || msg.downloadIndividual === true);
+}
+
+function validViewport(msg, state) {
+  return Number.isInteger(msg.captureIndex) && msg.captureIndex === state.captures.length &&
+    finite(msg.captureIndex, 0, CONFIG.MAX_CAPTURES - 1) && !state.framePending &&
+    finite(msg.totalHeight, 1, 1_000_000_000) &&
+    finite(msg.viewportWidth, 1, CONFIG.MAX_DIMENSION) && finite(msg.viewportHeight, 1, CONFIG.MAX_DIMENSION) &&
+    finite(msg.scrollY, 0, msg.totalHeight) &&
+    (msg.captureIndex === 0 || msg.scrollY >= state.captures.at(-1).scrollY) &&
+    (msg.captureIndex === 0 || (msg.devicePixelRatio === state.dpr &&
+      msg.viewportHeight === state.viewportHeight && msg.viewportWidth === state.viewportWidth &&
+      msg.totalHeight === state.totalHeight)) &&
+    finite(msg.devicePixelRatio, 0.25, 8) && typeof msg.isLast === 'boolean' && finite(msg.progress, 0, 100);
+}
+
+function validArea(msg) {
+  const b = msg.bounds;
+  const dpr = msg.devicePixelRatio ?? 1;
+  return b && finite(dpr, 0.25, 8) && finite(b.x, 0, CONFIG.MAX_DIMENSION) &&
+    finite(b.y, 0, CONFIG.MAX_DIMENSION) && finite(b.width, 1, CONFIG.MAX_DIMENSION) &&
+    finite(b.height, 1, CONFIG.MAX_DIMENSION) &&
+    pixelBudget(Math.round(b.width * dpr), Math.round(b.height * dpr), CONFIG.MAX_FRAME_PIXELS) &&
+    (msg.path == null || (Array.isArray(msg.path) && msg.path.length >= 3 &&
+      msg.path.length <= CONFIG.MAX_PATH_POINTS && msg.path.every(point =>
+        point && finite(point.x, b.x, b.x + b.width) && finite(point.y, b.y, b.y + b.height))));
+}
+
+async function assertCaptureTarget(state) {
+  const check = () => {
+    if (state !== captureState || state.invalidated || (!state.isCapturing && !state.framePending))
+      throw new Error(CONFIG.MESSAGES.TAB_CHANGED);
+  };
+  check();
+  const win = await chrome.windows.get(state.windowId);
+  const [tab] = await chrome.tabs.query({ active: true, windowId: state.windowId });
+  check();
+  if (!win.focused || tab?.id !== state.tabId || tab.windowId !== state.windowId)
+    throw new Error(CONFIG.MESSAGES.TAB_CHANGED);
+}
+
+function control(state, action, details = {}) {
+  return chrome.tabs.sendMessage(state.tabId, { action, jobId: state.jobId, ...details },
+    state.documentId ? { documentId: state.documentId } : { frameId: 0 });
+}
+
+async function abortCapture(state, error = CONFIG.MESSAGES.TAB_CHANGED) {
+  if (captureState !== state || state.invalidated) return;
+  state.invalidated = true;
+  state.isCapturing = false;
+  state.settling = true;
+  clearCaptureTimeout();
+  notify('captureError', { error });
+  if (state.tabId != null) {
+    try { await control(state, 'cancelCapture'); } catch (_) {}
+  }
+  if (captureState === state) resetState();
+}
+
+function invalidateIf(predicate) {
+  const state = captureState;
+  if (state.tabId != null && (state.isCapturing || state.framePending) && predicate(state)) {
+    void abortCapture(state);
+  }
+}
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) =>
+  invalidateIf(state => windowId === state.windowId && tabId !== state.tabId));
+chrome.tabs.onRemoved.addListener(tabId => invalidateIf(state => tabId === state.tabId));
+chrome.tabs.onUpdated.addListener((tabId, changes) =>
+  invalidateIf(state => tabId === state.tabId && (changes.status === 'loading' || changes.url !== undefined)));
+chrome.windows.onFocusChanged.addListener(windowId => invalidateIf(state => windowId !== state.windowId));
 
 // ========== RATE LIMIT & TIMEOUT ==========
 let lastCaptureTime = 0;
 let captureTimeoutId = null;
 let captureSnapshot = null;
 
-async function safeCapture() {
+async function safeCapture(state) {
   // Chrome captureVisibleTab: max 2 çağrı/saniye
   const now = Date.now();
   const wait = Math.max(0, CONFIG.MIN_CAPTURE_INTERVAL - (now - lastCaptureTime));
@@ -66,8 +170,12 @@ async function safeCapture() {
 
   for (let i = 0; i < CONFIG.MAX_RETRIES; i++) {
     try {
-      const result = await chrome.tabs.captureVisibleTab(null, { format: 'png' });
+      await assertCaptureTarget(state);
+      const result = await chrome.tabs.captureVisibleTab(state.windowId, { format: 'png' });
       lastCaptureTime = Date.now();
+      await assertCaptureTarget(state);
+      if (typeof result !== 'string' || !result.startsWith('data:image/png;base64,') ||
+          result.length > CONFIG.MAX_FRAME_CHARS) throw new Error(CONFIG.MESSAGES.LIMIT);
       return result;
     } catch (err) {
       if (err.message && err.message.includes('MAX_CAPTURE') && i < CONFIG.MAX_RETRIES - 1) {
@@ -81,29 +189,35 @@ async function safeCapture() {
 
 // ========== MESAJ DİNLEYİCİ ==========
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.action === 'getCaptureState') {
-    sendResponse(captureSnapshot);
-    return;
-  }
-  if (msg.action === 'captureFullPage' || msg.action === 'captureArea') {
+  if (!msg || typeof msg.action !== 'string') return;
+  if (['getCaptureState', 'captureFullPage', 'captureArea', 'stopCapture'].includes(msg.action)) {
+    if (!isPopup(sender)) return;
+    if (msg.action === 'getCaptureState') { sendResponse(captureSnapshot); return; }
+    if (msg.action === 'stopCapture') { handleStopCapture().then(sendResponse); return true; }
+    if (!validStart(msg)) { sendResponse({ success: false, error: CONFIG.MESSAGES.INVALID }); return; }
     const start = msg.action === 'captureFullPage' ? startFullPage : startArea;
     start(msg).then(sendResponse);
     return true;
   }
-  if (msg.action === 'captureViewport') {
-    onViewport(msg, sender);
-  } else if (msg.action === 'areaSelected') {
-    onAreaSelected(msg, sender);
-  } else if (msg.action === 'selectionCancelled') {
-    if (!captureState.isCapturing || captureState.kind !== 'area' || sender.tab?.id !== captureState.tabId) return;
+  const state = captureState;
+  if (!state.isCapturing || !isCaptureSender(sender, msg, state)) return;
+  if (msg.action === 'captureViewport' && state.kind === 'full') {
+    if (state.framePending || msg.captureIndex !== state.captures.length) return;
+    if (!validViewport(msg, state)) { void abortCapture(state, CONFIG.MESSAGES.INVALID); return; }
+    void onViewport(msg, sender);
+  } else if (msg.action === 'areaSelected' && state.kind === 'area') {
+    if (!validArea(msg)) { void abortCapture(state, CONFIG.MESSAGES.INVALID); return; }
+    void onAreaSelected(msg, sender);
+  } else if (msg.action === 'selectionCancelled' && state.kind === 'area') {
+    clearCaptureTimeout();
     resetState();
     notify('selectionCancelled', {});
-  } else if (msg.action === 'stopCapture') {
-    handleStopCapture().then(sendResponse);
-    return true;
-  } else if (msg.action === 'maxCapturesReached') {
-    handleMaxCapturesReached(msg);
-  } else if (msg.action === 'captureWarning') {
+  } else if (msg.action === 'maxCapturesReached' && state.kind === 'full' &&
+      msg.captureIndex === CONFIG.MAX_CAPTURES) {
+    void handleMaxCapturesReached(msg);
+  } else if (msg.action === 'captureWarning' && state.kind === 'full' &&
+      msg.captureIndex === CONFIG.WARN_THRESHOLD && Number.isInteger(msg.estimatedTotal) &&
+      finite(msg.estimatedTotal, 1, 1_000_000_000)) {
     handleCaptureWarning(msg);
   }
 });
@@ -132,7 +246,11 @@ async function startFullPage(msg) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
     if (!tab) throw new Error('Sekme bulunamadı');
-    captureState.tabId = tab.id;
+    if (!Number.isInteger(tab.id) || !Number.isInteger(tab.windowId)) throw new Error(CONFIG.MESSAGES.INVALID);
+    state.tabId = tab.id;
+    state.windowId = tab.windowId;
+    state.jobId = crypto.randomUUID();
+    await assertCaptureTarget(state);
 
     if (isRestricted(tab.url)) {
       notify('captureError', { error: CONFIG.MESSAGES.RESTRICTED_URL });
@@ -145,19 +263,19 @@ async function startFullPage(msg) {
     // Start timeout
     startCaptureTimeout();
 
-    await chrome.scripting.executeScript({
+    const injected = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['content/content.js']
     });
+    state.documentId = injected[0]?.documentId ?? null;
+    await assertCaptureTarget(state);
     if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
 
-    await chrome.tabs.sendMessage(tab.id, { action: 'startScroll' });
-    return { success: true };
+    await control(state, 'startScroll');
+    return isCurrent() ? { success: true } : { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
   } catch (err) {
     if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-    notify('captureError', { error: err.message });
-    clearCaptureTimeout();
-    resetState();
+    await abortCapture(state, err.message);
     return { success: false, error: err.message };
   }
 }
@@ -189,13 +307,14 @@ async function finishFullPage(kind) {
   // Stop accepting late frames but do not allow another job to reset this one.
   state.isCapturing = false;
   state.settling = true;
+  state.framePending = false;
   clearCaptureTimeout();
   const { tabId } = state;
   const hasFrames = state.captures.length > 0;
   notify('captureProgress', { status: 'processing', ...(kind !== 'done' && hasFrames ? { message: CONFIG.MESSAGES.PARTIAL_SAVE } : {}) });
   try {
     if (tabId) {
-      try { await chrome.tabs.sendMessage(tabId, { action: 'restoreScroll' }); } catch (_) {}
+      try { await control(state, 'restoreScroll'); } catch (_) {}
     }
     if (hasFrames) await stitchAndSave();
     else notify('captureError', { error: kind === 'timeout' ? CONFIG.MESSAGES.TIMEOUT_ERROR : CONFIG.MESSAGES.CAPTURE_STOPPED });
@@ -208,7 +327,10 @@ async function finishFullPage(kind) {
   }
 }
 
-async function handleCaptureTimeout() { await finishFullPage('timeout'); }
+async function handleCaptureTimeout() {
+  if (captureState.kind === 'area') return abortCapture(captureState, CONFIG.MESSAGES.TIMEOUT_ERROR);
+  await finishFullPage('timeout');
+}
 async function handleStopCapture() { return finishFullPage('stopped'); }
 // ========== MAX CAPTURES HANDLER ==========
 async function handleMaxCapturesReached(msg) {
@@ -246,7 +368,11 @@ async function startArea(msg) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
     if (!tab) throw new Error('Sekme bulunamadı');
-    captureState.tabId = tab.id;
+    if (!Number.isInteger(tab.id) || !Number.isInteger(tab.windowId)) throw new Error(CONFIG.MESSAGES.INVALID);
+    state.tabId = tab.id;
+    state.windowId = tab.windowId;
+    state.jobId = crypto.randomUUID();
+    await assertCaptureTarget(state);
 
     if (isRestricted(tab.url)) {
       notify('captureError', { error: 'Bu sayfada çalışmaz' });
@@ -254,19 +380,21 @@ async function startArea(msg) {
       return { success: false, error: CONFIG.MESSAGES.RESTRICTED_URL };
     }
 
-    await chrome.scripting.executeScript({
+    const injected = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['content/content.js']
     });
+    state.documentId = injected[0]?.documentId ?? null;
+    await assertCaptureTarget(state);
     if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
 
-    await chrome.tabs.sendMessage(tab.id, { action: 'startSelection', mode: msg.mode });
+    startCaptureTimeout();
+    await control(state, 'startSelection', { mode: msg.mode ?? 'rectangle' });
     if (isCurrent()) notify('captureProgress', { status: 'selecting' });
-    return { success: true };
+    return isCurrent() ? { success: true } : { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
   } catch (err) {
     if (!isCurrent()) return { success: false, error: CONFIG.MESSAGES.CAPTURE_STOPPED };
-    notify('captureError', { error: err.message });
-    resetState();
+    await abortCapture(state, err.message);
     return { success: false, error: err.message };
   }
 }
@@ -281,13 +409,30 @@ async function onViewport(msg, sender) {
       return;
     }
     
-    captureState.totalHeight = msg.totalHeight;
-    captureState.viewportHeight = msg.viewportHeight;
-    captureState.viewportWidth = msg.viewportWidth;
-    captureState.dpr = msg.devicePixelRatio || 1;
-
-    const dataUrl = await safeCapture();
+    activeState.framePending = true;
+    const dataUrl = await safeCapture(activeState);
     if (captureState !== activeState || !activeState.isCapturing) return;
+    const img = await loadCaptureImage(dataUrl);
+    const { width, height } = img;
+    img.close();
+    if (captureState !== activeState || !activeState.isCapturing) return;
+    await assertCaptureTarget(activeState);
+    const combinedHeight = Math.round(Math.min(msg.totalHeight, msg.scrollY + msg.viewportHeight) * msg.devicePixelRatio);
+    const limitReached = !pixelBudget(width, height, CONFIG.MAX_FRAME_PIXELS) ||
+      (activeState.downloadMerged && !pixelBudget(width, Math.max(height, combinedHeight))) ||
+      activeState.totalPixels + width * height > CONFIG.MAX_TOTAL_PIXELS ||
+      activeState.totalChars + dataUrl.length > CONFIG.MAX_TOTAL_CHARS;
+    activeState.framePending = false;
+    if (limitReached) {
+      if (activeState.captures.length) return finishFullPage('limit');
+      throw new Error(CONFIG.MESSAGES.LIMIT);
+    }
+    activeState.totalHeight = msg.totalHeight;
+    activeState.viewportHeight = msg.viewportHeight;
+    activeState.viewportWidth = msg.viewportWidth;
+    activeState.dpr = msg.devicePixelRatio;
+    activeState.totalPixels += width * height;
+    activeState.totalChars += dataUrl.length;
 
     captureState.captures.push({
       dataUrl,
@@ -308,19 +453,14 @@ async function onViewport(msg, sender) {
 
     const tabId = sender.tab ? sender.tab.id : captureState.tabId;
 
-    if (msg.isLast) {
-      await finishFullPage('done');
+    if (msg.isLast || activeState.captures.length === CONFIG.MAX_CAPTURES) {
+      await finishFullPage(msg.isLast ? 'done' : 'limit');
     } else {
-      await chrome.tabs.sendMessage(tabId, { action: 'scrollNext' });
+      await control(activeState, 'scrollNext');
     }
   } catch (err) {
     if (captureState !== activeState || !activeState.isCapturing) return;
-    activeState.isCapturing = false;
-    activeState.settling = true;
-    clearCaptureTimeout();
-    notify('captureError', { error: err.message });
-    try { await chrome.tabs.sendMessage(activeState.tabId, { action: 'restoreScroll' }); } catch (_) {}
-    if (captureState === activeState) resetState();
+    await abortCapture(activeState, err.message);
   }
 }
 
@@ -330,12 +470,17 @@ async function onAreaSelected(msg, sender) {
   if (!state.isCapturing || state.kind !== 'area' || sender.tab?.id !== state.tabId) return;
   state.isCapturing = false;
   state.settling = true;
+  state.framePending = true;
+  clearCaptureTimeout();
+  let img;
   try {
     notify('captureProgress', { status: 'processing' });
 
-    const dataUrl = await safeCapture();
-    const blob = await (await fetch(dataUrl)).blob();
-    const img = await createImageBitmap(blob);
+    const dataUrl = await safeCapture(state);
+    img = await loadCaptureImage(dataUrl);
+    if (captureState !== state || state.invalidated) return;
+    await assertCaptureTarget(state);
+    state.framePending = false;
 
     const dpr = msg.devicePixelRatio || 1;
     const b = msg.bounds;
@@ -344,6 +489,9 @@ async function onAreaSelected(msg, sender) {
     const sw = Math.round(b.width * dpr);
     const sh = Math.round(b.height * dpr);
 
+    if (!pixelBudget(sw, sh, CONFIG.MAX_FRAME_PIXELS) ||
+        sx < 0 || sy < 0 || sx + sw > img.width + 1 || sy + sh > img.height + 1)
+      throw new Error(CONFIG.MESSAGES.LIMIT);
     const canvas = new OffscreenCanvas(sw, sh);
     const ctx = canvas.getContext('2d');
 
@@ -381,11 +529,11 @@ async function onAreaSelected(msg, sender) {
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
     }
     
-    img.close();
-    await saveCapture(canvas);
+    if (captureState === state) await saveCapture(canvas);
   } catch (err) {
-    notify('captureError', { error: err.message });
-    resetState();
+    if (captureState === state && !state.invalidated) await abortCapture(state, err.message);
+  } finally {
+    img?.close();
   }
 }
 
@@ -399,6 +547,7 @@ async function stitchAndSave() {
   const lastCapture = captures[captures.length - 1];
   const height = captures.length === 1 ? firstImage.height
     : Math.min(Math.round((lastCapture.scrollY + viewportHeight) * dpr), Math.round(totalHeight * dpr));
+  if (!pixelBudget(firstImage.width, height)) { firstImage.close(); throw new Error(CONFIG.MESSAGES.LIMIT); }
   const canvas = new OffscreenCanvas(firstImage.width, height);
   const context = canvas.getContext('2d');
   let coveredBottom = 0;
@@ -421,7 +570,12 @@ async function stitchAndSave() {
 
 async function loadCaptureImage(dataUrl) {
   const blob = await (await fetch(dataUrl)).blob();
-  return createImageBitmap(blob);
+  const img = await createImageBitmap(blob);
+  if (!pixelBudget(img.width, img.height, CONFIG.MAX_FRAME_PIXELS)) {
+    img.close();
+    throw new Error(CONFIG.MESSAGES.LIMIT);
+  }
+  return img;
 }
 
 // ========== OFFSCREEN DOCUMENT ==========
@@ -568,7 +722,8 @@ function makeNameIndexed(ext, index, total) {
 function blobToDataUrl(blob) {
   return new Promise((ok, fail) => {
     const r = new FileReader();
-    r.onload = () => ok(r.result);
+    if (blob.size > 96 * 1024 * 1024) return fail(new Error(CONFIG.MESSAGES.LIMIT));
+    r.onload = () => typeof r.result === 'string' && r.result.length <= MAX_TRANSFER_CHARS ? ok(r.result) : fail(new Error(CONFIG.MESSAGES.LIMIT));
     r.onerror = fail;
     r.readAsDataURL(blob);
   });
@@ -580,9 +735,12 @@ function createSinglePagePdf(pngDataUrl, width, height) {
 }
 
 const TRANSFER_CHUNK_SIZE = 1024 * 1024;
+const MAX_TRANSFER_CHARS = 128 * TRANSFER_CHUNK_SIZE;
+const MAX_TRANSFER_CHUNKS = MAX_TRANSFER_CHARS / TRANSFER_CHUNK_SIZE;
 
 function postChunkedRequest(port, payload) {
   const data = JSON.stringify(payload);
+  if (data.length > MAX_TRANSFER_CHARS) throw new Error(CONFIG.MESSAGES.LIMIT);
   const totalChunks = Math.ceil(data.length / TRANSFER_CHUNK_SIZE);
   port.postMessage({ action: 'requestStart', totalChunks });
   for (let index = 0; index < totalChunks; index++) {
@@ -594,31 +752,38 @@ function createResultReceiver(finish) {
   let chunks = null;
   let received = 0;
   return message => {
+    if (!message || typeof message !== 'object') return finish(new Error(CONFIG.MESSAGES.INVALID));
     if (message.success === false) return finish(new Error(message.error || 'Dosya oluşturulamadı'));
-    if (message.action === 'resultStart' && Number.isInteger(message.totalChunks) && message.totalChunks > 0) {
+    if (message.action === 'resultStart') {
+      if (chunks || !Number.isInteger(message.totalChunks) || !finite(message.totalChunks, 1, MAX_TRANSFER_CHUNKS)) return finish(new Error(CONFIG.MESSAGES.LIMIT));
       chunks = new Array(message.totalChunks);
       received = 0;
       return;
     }
     if (message.action !== 'resultChunk') return;
-    if (!chunks || !Number.isInteger(message.index) || message.index < 0 || message.index >= chunks.length || typeof message.data !== 'string') {
+    if (!chunks || !Number.isInteger(message.index) || message.index < 0 || message.index >= chunks.length || typeof message.data !== 'string' || message.data.length > TRANSFER_CHUNK_SIZE) {
       return finish(new Error('Geçersiz dosya aktarımı'));
     }
     if (chunks[message.index] !== undefined) return;
     chunks[message.index] = message.data;
-    if (++received === chunks.length) finish(null, chunks.join(''));
+    if (++received === chunks.length) {
+      const result = chunks.join('');
+      if (!/^data:application\/(?:pdf|zip);base64,/.test(result)) return finish(new Error(CONFIG.MESSAGES.INVALID));
+      finish(null, result);
+    }
   };
 }
 
 function requestOffscreen(payload) {
   return new Promise((resolve, reject) => {
     let port;
-    let timeoutId;
+    let timeoutId, deadlineId;
     let settled = false;
     function finish(error, result) {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutId);
+      clearTimeout(deadlineId);
       try { port?.disconnect(); } catch (_) {}
       if (error) reject(error); else resolve(result);
     }
@@ -636,6 +801,7 @@ function requestOffscreen(payload) {
         receive(message);
       });
       resetTimeout();
+      deadlineId = setTimeout(() => finish(new Error(CONFIG.MESSAGES.TIMEOUT_ERROR)), 180000);
       postChunkedRequest(port, payload);
     } catch (error) {
       finish(error);
@@ -662,6 +828,8 @@ async function createMultiPagePdfFromCanvas(canvas) {
     
     const pageBlob = await pageCanvas.convertToBlob({ type: 'image/png' });
     const pageDataUrl = await blobToDataUrl(pageBlob);
+    if (pageDataUrls.reduce((size, page) => size + page.dataUrl.length, 0) + pageDataUrl.length > CONFIG.MAX_TOTAL_CHARS)
+      throw new Error(CONFIG.MESSAGES.LIMIT);
     pageDataUrls.push({ dataUrl: pageDataUrl, width: canvas.width, height: pageH });
   }
   
@@ -690,12 +858,18 @@ async function createIndividualZip() {
   await sleep(100);
 
   const files = [];
+  let fileChars = 0;
+  function addFile(file) {
+    if (fileChars + file.data.length > CONFIG.MAX_TOTAL_CHARS) throw new Error(CONFIG.MESSAGES.LIMIT);
+    fileChars += file.data.length;
+    files.push(file);
+  }
   for (let i = 0; i < captures.length; i++) {
     const cap = captures[i];
     const pngDataUrl = cap.dataUrl;
     
     if (formats.includes('png')) {
-      files.push({
+      addFile({
         name: makeNameIndexed('png', i + 1, captures.length),
         data: pngDataUrl,
         type: 'png'
@@ -710,7 +884,7 @@ async function createIndividualZip() {
         image.close();
         const pdfDataUrl = await createSinglePagePdf(pngDataUrl, width, height);
         console.log('[Screenshot] Individual PDF', i + 1, 'created successfully');
-        files.push({
+        addFile({
           name: makeNameIndexed('pdf', i + 1, captures.length),
           data: pdfDataUrl,
           type: 'pdf'
